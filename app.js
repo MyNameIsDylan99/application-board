@@ -1503,7 +1503,8 @@ async function restoreSession() {
   if (z.ssec) showSec(z.ssec);
   const psec = {angaben: "details", dokumente: "documents", vorlagen: "templates"}[z.psec] || z.psec;
   if (psec) for (const x of $$("#prnav button")) x.classList.toggle("on", x.dataset.psec === psec);
-  if (z.prfile || z.prdatei) prFile = z.prfile || z.prdatei;
+  const pf = z.prfile || z.prdatei;  // German keys of sessions from before 0.6
+  if (pf) prFile = {profil: "profile", stil: "style", suchprofil: "search_profile", bewertung: "grading", lebenslauf: "cv"}[pf] || pf;
   const zv = OLD_VIEWS[z.view] || z.view;
   const v = VIEWS[zv] ? zv : S.tab === "jobs" ? "jobs" : "letters";
   setView(v, false);

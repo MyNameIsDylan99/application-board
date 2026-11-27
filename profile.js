@@ -272,7 +272,7 @@ $("#setupGo").onclick = async () => {
 async function firstSteps() {
   const el = $("#prSteps");
   const [docs, tpl, profileFile] = await Promise.all([api("/api/documents").catch(() => []), api("/api/templates").catch(() => null),
-    api("/api/profile/file?key=profil").catch(() => ({content: ""}))]);
+    api("/api/profile/file?key=profile").catch(() => ({content: ""}))]);
   const steps = [
     ["details", !!(prof?.name && prof?.email), "fs_details"],
     ["documents", docs.length > 0, "fs_documents"],

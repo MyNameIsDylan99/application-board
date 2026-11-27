@@ -1335,7 +1335,7 @@ class Handler(BaseHTTPRequestHandler):
         ctype = mimetypes.guess_type(f.name)[0] or "application/octet-stream"
         if ctype.startswith(("text/", "application/javascript", "image/svg")):
             ctype += "; charset=utf-8"
-        self.send(200, f.read_bytes(), ctype, [("Cache-Control", "max-age=86400")] if path.startswith("/vendor/") else ())
+        self.send(200, f.read_bytes(), ctype, [("Cache-Control", "max-age=86400" if path.startswith("/vendor/") else "no-cache")])  # no-cache: after an update the browser never mixes old and new files
         return True
 
     def dispatch(self, routes, route, q, body):
