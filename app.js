@@ -213,6 +213,12 @@ function renderList() {
     }
     (boardMode ? bd : el).append(sec);
   }
+  if (filter && items.length && !o.length) {
+    const p = document.createElement("p"); p.className = "hint nohit";
+    p.innerHTML = `${esc(t("no_hits"))} „${esc(search.value)}“ <button>${esc(t("clear_filter"))}</button>`;
+    p.querySelector("button").onclick = () => { search.value = ""; search.oninput(); search.classList.remove("on"); focusList(); };
+    (boardMode ? bd : el).prepend(p);
+  }
   (boardMode ? bd : el).querySelector(".sel")?.scrollIntoView({block: "nearest"});
 }
 async function setStatusFor(it, s) {
@@ -1492,6 +1498,7 @@ document.addEventListener("visibilitychange", () => { if (document.hidden) saveS
 async function restoreSession() {
   const z = session;
   if (z.filter) { search.value = z.filter; search.classList.add("on"); filter = z.filter.trim().toLowerCase(); }
+  if (filter && !ordered().length) { search.value = ""; search.classList.remove("on"); filter = ""; }  // a filter without hits would leave an empty list
   const o = ordered(), i = o.findIndex(x => x.path === z.cur);
   if (o.length) { sel = Math.max(0, i); renderList(); await open(o[sel].path).catch(() => {}); }
   // job search: set the filters before loading so the cards appear right away

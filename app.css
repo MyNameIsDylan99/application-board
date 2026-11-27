@@ -769,3 +769,4 @@ pre.diffbox div{padding:0 10px}pre.diffbox .del{background:var(--del)}pre.diffbo
   select optgroup{border-top:1px solid var(--line);margin-top:4px;padding-top:4px}
   select optgroup legend{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);padding:4px 10px}
 }
+.nohit{margin:10px 12px}.nohit button{margin-left:6px;padding:2px 8px;font-size:12px}
