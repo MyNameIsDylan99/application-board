@@ -160,7 +160,7 @@ def parse_job(grade, block):
 # ---------- Posting still open? ----------
 
 CLOSED = re.compile(r"no longer (?:accepting applications|available|active)|position has been filled|job (?:has )?expired|nicht mehr (?:verf[uü]gbar|aktiv|online)|"
-                    r"bereits besetzt|inserat ist abgelaufen|stelle ist (?:leider )?(?:nicht mehr|bereits)|nimmt keine Bewerbungen mehr", re.I)
+                    r"bereits besetzt|inserat ist abgelaufen|stelle ist (?:leider )?(?:nicht mehr|bereits)|keine Bewerbungen mehr", re.I)
 
 
 def still_open(url):

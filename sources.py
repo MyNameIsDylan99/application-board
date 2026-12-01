@@ -296,7 +296,8 @@ def li_search(term, place, days, start=0):
 
 def li_detail(id_):
     page = get(f"{LI_BASE}/jobs-guest/jobs/api/jobPosting/{id_}")
-    if re.search(r"no longer accepting applications|nimmt keine Bewerbungen mehr", page, re.I):
+    # the closed-job box comes in the language of the visitor, so the class is the reliable sign
+    if re.search(r"closed-job__flavor--closed|no longer accepting applications|keine Bewerbungen mehr", page, re.I):
         raise Closed("posting no longer accepts applications")
     t = re.search(r'class="[^"]*top-card-layout__title[^"]*"[^>]*>(.*?)</h\d>', page, re.S)
     c = re.search(r'class="[^"]*topcard__org-name-link[^"]*"[^>]*>(.*?)</a>', page, re.S)
@@ -726,6 +727,13 @@ if __name__ == "__main__":  # self-test without network
     for url, line in (("https://boards.greenhouse.io/acme/jobs/1 Acme Ltd", "greenhouse:acme Acme Ltd"), ("https://acme.jobs.personio.com/", "personio:acme"),
                       ("https://jobs.ashbyhq.com/acme", "ashby:acme"), ("https://apply.workable.com/acme/", "workable:acme"), ("lever:acme", "lever:acme")):
         assert company_line(url) == line, (url, company_line(url))
+    real_get, get = get, lambda *a, **k: '<figcaption class="closed-job__flavor--closed">Es werden keine Bewerbungen mehr angenommen.</figcaption>'
+    try:
+        li_detail("1")
+        raise AssertionError("closed LinkedIn posting (German page) not recognised")
+    except Closed:
+        pass
+    get = real_get
     try:
         company_line("Acme Ltd")
         raise SystemExit("invalid company line accepted")
