@@ -37,7 +37,8 @@ try {
     await send("Page.reload"); await sleep(500);
     for (let i = 0; i < 40 && !(await ev(`typeof items !== "undefined" && items.length > 0`)); i++) await sleep(250);
     for (const v of ["letters", "pipeline", "jobs", "profile", "knowledge", "settings"]) { await ev(`setView("${v}")`); await sleep(700); }
-    await ev(`setView("jobs")`); await sleep(1200);
+    await ev(`setView("jobs")`);
+    for (let i = 0; i < 40 && !(await ev(`document.querySelectorAll("#jcards .card").length`)); i++) await sleep(250);  // slow CI runners
     check(`${lang}: job cards rendered`, await ev(`document.querySelectorAll("#jcards .card").length`) > 0);
     for (const p of ["details", "documents", "text", "templates"]) { await ev(`setView("profile"); profileSection("${p}")`); await sleep(500); }
     await ev(`setView("pipeline")`); await sleep(400);

@@ -10,6 +10,8 @@
 - Applications can be pinned (menu or `P`): they stay at the top of their column, also when sorting by score. Stored as `pinned` in the state file.
 - The editors no longer draw the focus ring around the text area.
 - "Posting still open?" no longer calls a posting gone when its page could not be read properly. Links of feeds into the own network are not opened.
+- "Posting still open?" recognises closed LinkedIn postings in any page language.
+- Fixes: the browser no longer mixes old and new app files after an update; a saved list filter without hits is dropped instead of leaving an empty list (and an empty filtered list offers "Clear filter"); old sessions no longer report "unknown profile file".
 
 ## 0.6.0
 
