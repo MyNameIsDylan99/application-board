@@ -25,7 +25,7 @@ APP = Path(__file__).resolve().parents[1]
 # every process started by the tests gets its own config folder: never the real settings, keys or mail index
 os.environ["APPLICATION_BOARD_CONFIG"] = tempfile.mkdtemp(prefix="application-board-test-config-")
 os.environ.pop("BEWERBUNGS_BOARD_CONFIG", None)
-MODULES = ["storage", "ai", "userprofile", "documents", "templates", "thunderbird", "learnings", "pipeline", "finalizing", "sources", "jobsearch"]
+MODULES = ["storage", "ai", "userprofile", "documents", "templates", "thunderbird", "learnings", "pipeline", "finalizing", "sources", "jobsexpress", "jobsearch"]
 FAILED = []
 
 LETTER_DE = """# Infos zur Jobausschreibung

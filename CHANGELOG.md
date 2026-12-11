@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Fonts: interface font and editor/code font can be chosen under settings, appearance (any installed font; in Chromium "Suggest installed fonts" lists them). The theme's fonts stay as fallback. Esc closes the key help from anywhere; the focus stays in its panel after maximizing.
+- Keyboard: every shortcut is an action that can be rebound under settings, keyboard, globally and per context (list, editor, job search, pipeline, settings), in Vim notation (`gg`, `<C-k>`, `<A-h>`, `<leader>wm`), also as JSON. Leader key (Space by default, or `\`, `,`, `;`), key sequences and a which-key popup that shows how a started sequence goes on. The key help is built from the current bindings, conflicts are shown in the settings. New, after LazyVim: `<leader>u…` toggles (wrap, line numbers, spell check, light/dark, live view, zen), `<leader>w…` windows like LazyVim (`ww` next panel, `wh`/`wj`/`wk`/`wl` panel left/below/above/right, replacing `Alt+h/j/k/l`; `w1`/`w2`/`w3` list/letter/feedback replacing `Alt+1/2/3`; `wm` maximize, `wd` hide, `wr` reset layout), `<leader>b…` application (pin, archive), `<leader>a…` AI (apply feedback, change), `<leader>fn` new application, `<leader><leader>` palette, `<leader>e` to the list, `<leader>/` filter, `<leader>sk` key help, `]b`/`[b` and `H`/`L` next and previous application, `Esc` in the editor removes the search highlights.
+- Keys: `f` maximizes or restores the active panel like `z` (outside the editors, where `f` stays the Vim motion); `<Space>nh` or `\nh` removes the search highlights in the editors; `?` in an editor opens the key help instead of the backward search.
+- New source jobs.express: jobs from the careers pages of Swiss employers that are on none of the job boards (by its count well over half of all open positions). Connect a free jobs.express account once under search settings, sources ("Connect", sign-in in the browser); the token is kept in secrets.json and never reaches the browser. Optional cantons limit the search. One request per search field (the terms joined with OR). "Posting still open?" understands jobs.express links. The agentic search may use the jobs.express tools of Claude Code too.
+
 ## 0.7.0
 
 - Job search: ten more sources, each with its own switch: jobup.ch, job-room.ch and SwissDevJobs (Switzerland), Arbeitnow (Germany, Europe), Himalayas, Jobicy, Remote OK and We Work Remotely (remote), Work With Indies and Remote Game Jobs (games). Existing settings stay as they are; the new sources are off until you tick them.

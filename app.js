@@ -9,7 +9,7 @@ const DEFAULT_LAYOUT = {zones: {left: ["list"], center: ["editor"], right: ["pre
 const ACCENTS = ["", "#2b5fd9", "#1f7a4a", "#b3261e", "#a35c00", "#6b3fa0", "#0e7c86"];
 let S = {theme: "system", accent: "", lang: "de", vim: true, model: "", root: ""};  // settings from the server
 let L = structuredClone(DEFAULT_LAYOUT);
-let items = [], sel = 0, cur = null, mtime = null, dirtyEd = false, dirtyFb = false, loading = false, preview = false, pendingG = false, mode = "";
+let items = [], sel = 0, cur = null, mtime = null, dirtyEd = false, dirtyFb = false, loading = false, preview = false, mode = "";
 let filter = "", activePanel = "list", settingsOpen = false;
 const t = k => (I18N[S.lang] || I18N.de)[k] ?? I18N.de[k] ?? k;
 const locale = () => S.lang === "en" ? "en-GB" : "de-CH";
@@ -60,6 +60,7 @@ function translate() {
   if (S.providers) renderProviders();
   if (jdata) { renderCards(); renderRuns(); }
   if (jcfg) renderConfig();
+  if (typeof applyKeys === "function") applyKeys();
 }
 
 // ---------- Live view ----------
@@ -332,7 +333,11 @@ function panelJump(dir) {
   if (!from) return;
   const a = box(from), ax = (a.left + a.right) / 2, ay = (a.top + a.bottom) / 2;
   let best = null, bestD = Infinity;
-  for (const p of panels) {
+  if (dir === "next") {  // like <C-w>w in Vim: the next panel in reading order, round
+    panels.sort((x, y) => box(x).left - box(y).left || box(x).top - box(y).top);
+    best = panels.length > 1 ? panels[(panels.indexOf(from) + 1) % panels.length] : null;
+  }
+  else for (const p of panels) {
     if (p === from) continue;
     const b = box(p), bx = (b.left + b.right) / 2, by = (b.top + b.bottom) / 2;
     const ok = {left: b.right <= a.left + 4, right: b.left >= a.right - 4, up: b.bottom <= a.top + 4, down: b.top >= a.bottom - 4}[dir];
@@ -621,6 +626,8 @@ function sanitizeLayout(l) {
 }
 function applyLayout() {
   const ws = $("#ws");
+  // moving a panel in the DOM takes the browser focus away; it goes back to the same panel at the end
+  const had = document.activeElement?.closest?.(".panel")?.dataset.panel;
   for (const [z, ids] of Object.entries(L.zones)) {
     const zone = $(`.zone[data-zone="${z}"]`);
     for (const id of ids) zone.append(panelEl(id));
@@ -644,6 +651,7 @@ function applyLayout() {
   preview = !L.hidden.includes("preview");
   ed.refresh(); fb.refresh(); if (preview) renderPreview();
   header(); chips();
+  if (had && !panelEl(had).hidden && !document.activeElement?.closest?.(".panel")) ({editor: ed, feedback: fb}[had] || panelEl(had).querySelector("#list, #pv, [tabindex]"))?.focus();
 }
 function setSizes() {
   const ws = $("#ws");
@@ -758,7 +766,12 @@ function applySettings() {
   const root = document.documentElement;
   if (S.theme === "system") delete root.dataset.theme; else root.dataset.theme = S.theme;
   if (S.accent) root.style.setProperty("--accent", S.accent); else root.style.removeProperty("--accent");
-  try { localStorage.setItem("rv-theme", S.theme); localStorage.setItem("rv-accent", S.accent || ""); } catch {}
+  // a chosen font comes first, the theme's fonts stay as fallback (also for characters the font lacks)
+  const fonts = {"--sans": S.font_ui, "--mono": S.font_mono};
+  for (const v of Object.keys(fonts)) root.style.removeProperty(v);
+  for (const [v, f] of Object.entries(fonts)) if (f) root.style.setProperty(v, `"${f}", ${getComputedStyle(root).getPropertyValue(v)}`);
+  $("#sFontUi").value = S.font_ui || ""; $("#sFontMono").value = S.font_mono || ""; $("#sFontSys").checked = !!S.font_system;
+  try { localStorage.setItem("rv-theme", S.theme); localStorage.setItem("rv-accent", S.accent || ""); localStorage.setItem("rv-fonts", JSON.stringify(fonts)); } catch {}
   for (const cm of [ed, fb, ...(typeof prEd !== "undefined" ? [prEd] : [])]) {
     cm.setOption("keyMap", S.vim ? "vim" : "default");
     if (cm === prEd) continue;  // keeps its own keys (Ctrl+S)
@@ -772,6 +785,7 @@ function applySettings() {
   $("#rootPath").value = S.root;
   for (const b of $$("#swatches button")) b.classList.toggle("on", b.dataset.accent === (S.accent || ""));
   translate();
+  ed.refresh(); fb.refresh();  // CodeMirror measures the font
 }
 async function setSetting(patch) {
   try {
@@ -818,6 +832,52 @@ async function checkUpdate(tell) {
   else if (tell) msg(u.error ? t("error") + u.error : `${t("upd_current")} ${u.current}`, !!u.error);
 }
 $("#sAccent").oninput = e => setSetting({accent: e.target.value});
+// font fields: the arrow always lists every font, typing completes the best match inline (the rest stays selected)
+const FONTS = ["Inter", "JetBrains Mono", "Pacifico", "Pixelify Sans", "Quicksand", "Source Serif 4"];  // shipped in vendor/fonts
+let sysFonts = null;  // installed fonts, read once when the toggle is on (needs a click: the browser asks for permission)
+async function loadSysFonts() {
+  if (sysFonts || !S.font_system || !window.queryLocalFonts) return;
+  try { sysFonts = [...new Set((await window.queryLocalFonts()).map(f => f.family))].filter(f => !FONTS.includes(f)).sort((a, b) => a.localeCompare(b)); }
+  catch (e) { msg(t("error") + e.message, true); }
+}
+const allFonts = () => [...FONTS, ...(S.font_system && sysFonts || [])];
+const bestFont = q => { q = q.toLowerCase(); const all = allFonts(); return all.find(f => f.toLowerCase().startsWith(q)) || all.find(f => f.toLowerCase().includes(q)); };
+for (const [id, key] of [["#sFontUi", "font_ui"], ["#sFontMono", "font_mono"]]) {
+  const inp = $(id), box = inp.parentElement, list = box.querySelector(".flist");
+  const commit = () => { list.hidden = true; if ((S[key] || "") !== inp.value.trim()) setSetting({[key]: inp.value.trim()}); };
+  inp.oninput = e => {
+    const q = inp.value;
+    if (!q || e.inputType?.startsWith("delete")) return;  // deleting never completes again
+    const f = bestFont(q);
+    if (!f) return;
+    if (f.toLowerCase().startsWith(q.toLowerCase())) { inp.value = f; inp.setSelectionRange(q.length, f.length); }
+    else { inp.value = f; inp.select(); }
+  };
+  inp.onkeydown = e => {
+    if (e.key === "Enter") { e.preventDefault(); inp.setSelectionRange(inp.value.length, inp.value.length); commit(); }
+    else if (e.key === "Escape" && !list.hidden) { e.stopPropagation(); list.hidden = true; }
+  };
+  inp.onblur = () => setTimeout(() => list.contains(document.activeElement) || commit(), 150);
+  inp.onfocus = loadSysFonts;
+  box.querySelector(".fdrop").onclick = async () => {
+    if (!list.hidden) { list.hidden = true; return; }
+    await loadSysFonts();
+    const item = (v, n) => `<button type="button" data-v="${esc(v)}" class="${v === inp.value ? "on" : ""}" style="font-family:${v ? `'${esc(v)}', ` : ""}var(--sans)">${esc(n)}</button>`;
+    const sys = S.font_system && sysFonts || [];
+    list.innerHTML = item("", t("s_font_default")) + `<div class="fhead">${t("s_fonts_builtin")}</div>` + FONTS.map(f => item(f, f)).join("") +
+      (sys.length ? `<div class="fhead">${t("s_fonts_system")} (${sys.length})</div>` + sys.map(f => item(f, f)).join("") : "");
+    list.hidden = false;
+    list.querySelector(".on")?.scrollIntoView({block: "nearest"});
+  };
+  list.onclick = e => { const b = e.target.closest("button"); if (b) { inp.value = b.dataset.v; commit(); } };
+}
+document.addEventListener("mousedown", e => { for (const l of $$(".flist")) if (!l.parentElement.contains(e.target)) l.hidden = true; });
+$("#rFontSys").hidden = !window.queryLocalFonts;  // Chromium only
+$("#sFontSys").onchange = async e => {
+  if (!await setSetting({font_system: e.target.checked})) return;
+  await loadSysFonts();
+  if (S.font_system && sysFonts) msg(`${sysFonts.length} ${t("s_fonts_found")}`);
+};
 for (const a of ACCENTS) {
   const b = document.createElement("button");
   b.dataset.accent = a; b.style.background = a || "linear-gradient(135deg,#2b5fd9,#7aa2ff)"; b.title = a || t("default");
@@ -926,66 +986,11 @@ $("#bRefin").onclick = () => finalizeLetter();
 $("#bWarn").onclick = () => cur && showHints(cur.path, cur.hints || []);
 $("#bSent").onclick = () => setStatus("sent");
 $("#bBack").onclick = () => setStatus(cur.status === "sent" ? "final" : "open");
-$("#bHelp").onclick = () => $("#help").classList.toggle("on");
 $("#help").onclick = e => { if (e.target === $("#help") || e.target.closest(".close")) $("#help").classList.remove("on"); };
 $("#list").addEventListener("focus", () => { setActive("list"); mode = t("mode_list"); bar(); });
 $("#pv").addEventListener("focus", () => setActive("preview"));
 
-document.addEventListener("keydown", e => {
-  const inField = e.target.matches?.("input, textarea, select");
-  if ((e.ctrlKey || e.metaKey) && e.key === "s") {
-    e.preventDefault();
-    if (e.target.classList?.contains("memedit")) e.target.closest(".mem").querySelector(".save")?.click();
-    else save().catch(() => {});
-    return;
-  }
-  if ((e.ctrlKey || e.metaKey) && (e.key === "k" || e.key === "p")) { e.preventDefault(); openPalette(); return; }
-  if ($("#palette").classList.contains("on")) return;
-  if (view === "settings" || view === "knowledge" || view === "profile") {
-    if (!inField && !e.target.closest?.(".CodeMirror") && !e.ctrlKey && !e.metaKey && !e.altKey && "12345".includes(e.key) && e.key) {
-      e.preventDefault(); setView(["letters", "jobs", "knowledge", "pipeline", "profile"][+e.key - 1]); return;
-    }
-    const inEditor = e.target.closest?.(".CodeMirror");  // Esc and q belong to Vim there (profile editor)
-    if (!inEditor && (e.key === "Escape" || (e.key === "q" && !inField))) { e.preventDefault(); closeSettings(); }
-    return;
-  }
-  if (e.altKey && ["1", "2", "3"].includes(e.key)) { e.preventDefault(); [focusList, focusEd, focusFb][+e.key - 1](); return; }
-  // Alt+h/j/k/l: to the next panel left/down/up/right, like Ctrl+W h/j/k/l in Vim (Ctrl+W closes the browser tab).
-  // e.code instead of e.key because Alt produces other characters on the Mac.
-  const DIRECTION = {KeyH: "left", KeyJ: "down", KeyK: "up", KeyL: "right"};
-  if (e.altKey && !e.ctrlKey && !e.metaKey && DIRECTION[e.code] && view === "letters") { e.preventDefault(); panelJump(DIRECTION[e.code]); return; }
-  if (inField || e.target.closest?.(".CodeMirror") || e.ctrlKey || e.metaKey || e.altKey) return;
-  const k = e.key;
-  if ($("#diff").classList.contains("on")) { if (k === "Escape" || k === "q") { e.preventDefault(); $("#diff").classList.remove("on"); } return; }
-  const always = {
-    ArrowDown: () => step(1), ArrowUp: () => step(-1), Enter: focusEd,
-    "?": () => $("#help").classList.toggle("on"), Escape: () => $("#help").classList.remove("on"),
-  };
-  const vim = {
-    j: () => step(1), k: () => step(-1), G: () => go(ordered().length - 1),
-    i: focusEd, l: focusEd, c: focusFb,
-    A: applyFeedback, F: () => cur?.status === "open" && finalizeLetter(), S: () => setStatus("sent"),
-    O: () => cur && setStatus(cur.status === "sent" ? "final" : "open"),
-    o: () => $("#bLink").click(), p: () => togglePanel("preview"), m: () => setLive(!live), r: () => refresh().then(() => msg(t("list_reloaded"))),
-    "/": openSearch, z: () => toggleMax(activePanel), d: () => showDiff(), ",": openSettings, v: openVersions, n: openNewApp, P: () => togglePin().catch(e => msg(t("error") + e.message, true)),
-  };
-  if (S.vim && k === "g") { if (pendingG && view !== "jobs") go(0); pendingG = !pendingG; setTimeout(() => pendingG = false, 600); return; }
-  const MAIN = ["letters", "pipeline", "jobs", "profile", "knowledge"];
-  if (S.vim && pendingG && (k === "t" || k === "T")) { e.preventDefault(); pendingG = false; setView(MAIN[(MAIN.indexOf(view) + (k === "t" ? 1 : MAIN.length - 1)) % MAIN.length]); return; }
-  const nav = {"1": () => setView("letters"), "2": () => setView("jobs"), "3": () => setView("knowledge"), "4": () => setView("pipeline"), "5": () => setView("profile"), ":": openPalette};
-  if (view === "pipeline") {
-    const pk = {...nav, ",": openSettings, "?": always["?"], Escape: always.Escape};
-    if (pipeKey(k)) e.preventDefault(); else if (pk[k]) { e.preventDefault(); pk[k](); }
-    return;
-  }
-  if (view === "jobs") {
-    const jk = {...nav, ",": openSettings, "/": () => { setPane("results"); $("#jText").focus(); $("#jText").select(); }, "?": always["?"], Escape: always.Escape};
-    if (S.vim && jk[k]) { e.preventDefault(); jk[k](); } else if (!S.vim && (k === "?" || k === "Escape")) always[k]();
-    return;
-  }
-  const act = always[k] || (S.vim && (vim[k] || nav[k]));
-  if (act) { e.preventDefault(); act(); }
-});
+// keys: keys.js (rebindable actions, leader, which-key)
 window.addEventListener("beforeunload", e => { if (dirtyEd || dirtyFb) e.preventDefault(); });
 
 
@@ -1046,18 +1051,18 @@ function paletteItems() {
     ...Object.entries(VIEWS).map(([v, k], i) => ({g: t("pal_views"), label: t(k), key: VIEW_KEYS[v], run: () => setView(v)})),
     ...(typeof pitems !== "undefined" ? pitems : []).map(i => ({g: t("tab_pipe"), label: `${i.company} · ${t("ph_" + i.phase)}`, key: "", run: () => { setView("pipeline"); openDossier(i.path); }})),
     ...items.map(i => ({g: t("pal_letters"), label: `${i.company} · ${i.title || i.file}`, key: t("st_" + i.status), run: () => { setView("letters"); filter = ""; search.value = ""; sel = Math.max(0, ordered().indexOf(i)); renderList(); open(i.path).catch(() => {}); }})),
-    act(t("final"), "F", () => finalizeLetter()), act(t("mark_final"), "", () => setStatus("final")), act(t("refinal"), "", () => finalizeLetter()),
-    act(t("cl"), "", () => openFile(cur?.files?.cl_pdf)), act(t("cv"), "", () => openFile(cur?.files?.cv_pdf)), act(t("sent"), "S", () => setStatus("sent")), act(t("st_open"), "O", () => setStatus("open")),
+    act(t("final"), keyHint("list.final"), () => finalizeLetter()), act(t("mark_final"), "", () => setStatus("final")), act(t("refinal"), "", () => finalizeLetter()),
+    act(t("cl"), "", () => openFile(cur?.files?.cl_pdf)), act(t("cv"), "", () => openFile(cur?.files?.cv_pdf)), act(t("sent"), keyHint("list.sent"), () => setStatus("sent")), act(t("st_open"), keyHint("list.back"), () => setStatus("open")),
     act(t("am_btn"), "", () => cur && startAppMail(cur.path)),
-    act(t("new_app"), "n", openNewApp), act(t("versions"), "v", openVersions), act(t("pin") + " / " + t("unpin"), "P", () => togglePin()), act(t("archive"), "", () => toggleArchiveLetter()), act(t("archive_show_title"), "", () => setShowArchive(!showArchive)),
-    act(t("apply"), "A", applyFeedback), act(t("diff_title"), "d", () => showDiff()), act(t("preview"), "p", () => togglePanel("preview")),
-    act(live ? t("raw") : t("live"), "m", () => setLive(!live)), act(t("link"), "o", () => $("#bLink").click()), act(t("pc_btn"), "", () => checkPosting(cur?.path)), act(t("list_reloaded"), "r", () => refresh()),
-    act(t("a_board"), "", () => setListMode(!boardMode)), act(t("a_maxpanel"), "z", () => toggleMax(activePanel)), act(t("s_layout_reset"), "", resetLayout),
+    act(t("new_app"), keyHint("list.new"), openNewApp), act(t("versions"), keyHint("list.versions"), openVersions), act(t("pin") + " / " + t("unpin"), keyHint("list.pin"), () => togglePin()), act(t("archive"), "", () => toggleArchiveLetter()), act(t("archive_show_title"), "", () => setShowArchive(!showArchive)),
+    act(t("apply"), keyHint("list.apply"), applyFeedback), act(t("diff_title"), keyHint("list.diff"), () => showDiff()), act(t("preview"), keyHint("list.preview"), () => togglePanel("preview")),
+    act(live ? t("raw") : t("live"), keyHint("list.live"), () => setLive(!live)), act(t("link"), keyHint("list.link"), () => $("#bLink").click()), act(t("pc_btn"), "", () => checkPosting(cur?.path)), act(t("list_reloaded"), keyHint("list.reload"), () => refresh()),
+    act(t("a_board"), "", () => setListMode(!boardMode)), act(t("a_maxpanel"), keyHint("list.max"), () => toggleMax(activePanel)), act(t("s_layout_reset"), "", resetLayout),
     act(t("a_theme_light"), "", () => setSetting({theme: "light"})), act(t("a_theme_dark"), "", () => setSetting({theme: "dark"})), act(t("a_theme_system"), "", () => setSetting({theme: "system"})),
     ...sortedThemes().map(x => act("Theme: " + themeName(x), "", () => setSetting({theme: x[0]}))),
     act(t("a_lang_de"), "", () => setSetting({lang: "de"})), act(t("a_lang_en"), "", () => setSetting({lang: "en"})),
     act(S.vim ? t("a_vim_off") : t("a_vim_on"), "", () => setSetting({vim: !S.vim})),
-    act(t("j_start"), "", () => { setView("jobs"); setPane("run"); $("#bJStart").click(); }), act(t("help"), "?", () => $("#help").classList.add("on")),
+    act(t("j_start"), "", () => { setView("jobs"); setPane("run"); $("#bJStart").click(); }), act(t("help"), keyHint("help"), () => $("#help").classList.add("on")),
   ];
 }
 function openPalette() {
@@ -1211,6 +1216,7 @@ function collectConfig() {
   c.places = lines($("#jPlaces").value); c.linkedin_places = lines($("#jLiPlaces").value); c.exclude = lines($("#jExcl").value);
   c.radius_km = +$("#jRadius").value || 60; c.max_age_days = +$("#jFresh").value || 30; c.target_min = +$("#jTargetMin").value || 15; c.target_max = +$("#jTargetMax").value || 25;
   c.max_details = +$("#jMaxDetails").value || 60; c.remote = $("#jRemote").checked; c.pages = +$("#jPages").value || 1; c.remote_places = lines($("#jRemotePlaces").value);
+  if ($("#jsrclist .cantons")) c.cantons = $("#jsrclist .cantons").value.split(/[\s,;]+/).filter(Boolean);
   c.sources = Object.fromEntries($$("#jsrclist .jsrc[data-id]").map(d => [d.dataset.id, d.querySelector(".on").checked]));
   c.custom_sources = $$("#jsrclist .jsrc:not([data-id])").map(collectSource);
   c.scale = $("#jScale").value; c.provider = $("#jProvider").value;
@@ -1234,6 +1240,19 @@ function renderSources() {
     const d = document.createElement("div"); d.className = "jsrc"; d.dataset.id = s.id;
     d.innerHTML = `<div class="row"><label><input type="checkbox" class="on" ${jcfg.sources[s.id] ? "checked" : ""}> ${esc(s.name)}</label><span class="hint">${esc(t("j_area_" + s.area))}</span><span class="spacer"></span>${s.kind === "feed" ? `<button type="button" class="copy">${t("j_src_copy")}</button>` : ""}<button type="button" class="test">${t("j_src_test")}</button></div><div class="res hint"></div>`;
     d.querySelector(".test").onclick = test(d, () => s.id);
+    if (s.login) {  // jobs.express: sign in once in the browser, the token stays on the server
+      const box = document.createElement("div"); box.className = "row";
+      box.innerHTML = `<span class="hint">${esc(t(s.connected ? "jx_on" : "jx_off"))}</span><button type="button" class="conn">${t(s.connected ? "jx_disconnect" : "jx_connect")}</button>
+        <label>${t("jx_cantons")} <input class="cantons" value="${esc((jcfg.cantons || []).join(" "))}" placeholder="SH ZH TG"></label>`;
+      box.querySelector(".conn").onclick = async () => {
+        const again = async () => { collectConfig(); jsrc = await api("/api/search/sources"); renderSources(); };  // keeps unsaved edits
+        if (s.connected) { await postJson("/api/jobsexpress/disconnect", {}); return again(); }
+        // same tab, no popup (and the global open() of the letters shadows window.open); the server sends the browser back afterwards
+        try { collectConfig(); jcfg = await postJson("/api/search/config", jcfg); location.href = (await postJson("/api/jobsexpress/connect", {})).url; }
+        catch (e) { msg(t("error") + e.message, true); }
+      };
+      d.querySelector(".res").before(box);
+    }
     if (s.kind === "feed") d.querySelector(".copy").onclick = () => { collectConfig(); jcfg.sources[s.id] = false; addSource({...s, id: "", name: s.name + " (2)", on: true}); };
     list.append(d);
   });

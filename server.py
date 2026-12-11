@@ -11,6 +11,7 @@ New letters that git does not know yet or that changed land in the column "open"
 settings.json in the config folder (see storage.config_dir), keys in secrets.json next to it.
 """
 import base64
+import html
 import json
 import tempfile
 import time
@@ -34,6 +35,7 @@ import ai
 import documents
 import finalizing
 import jobsearch
+import jobsexpress
 import layout
 import learnings
 import pipeline
@@ -43,9 +45,10 @@ import thunderbird
 import userprofile
 
 VERSION = "0.7.0"
+PORT = 8765  # set from the command line; needed for the sign-in address of jobs.express
 DIR = Path(__file__).resolve().parent
 SETTINGS = storage.config_file("settings.json")
-STATIC = {"/": "index.html", "/app.js": "app.js", "/app.css": "app.css", "/i18n.js": "i18n.js", "/boot.js": "boot.js", "/pipeline.js": "pipeline.js",
+STATIC = {"/": "index.html", "/app.js": "app.js", "/app.css": "app.css", "/i18n.js": "i18n.js", "/boot.js": "boot.js", "/pipeline.js": "pipeline.js", "/keys.js": "keys.js",
           "/learnings.js": "learnings.js", "/profile.js": "profile.js", "/icon.svg": "icon.svg"}
 VENDOR = DIR / "vendor"  # CodeMirror, marked, DOMPurify and the fonts, stored locally (no CDN)
 DEFAULT_ROOT = Path(storage.env("ROOT") or Path.cwd())  # app and data live in separate folders
@@ -59,7 +62,8 @@ OPTIONAL_TASKS = {"check", "facts"}  # "" means: no AI for this task
 TABS = ("letters", "jobs")
 DEFAULT_PROVIDER = {"id": "claude-code", "name": "Claude Code", "type": "claude-code", "model": "", "base_url": "", "cmd": "", "key_ref": "", "temperature": None, "max_tokens": None}
 DEFAULTS = {"root": str(DEFAULT_ROOT), "theme": "system", "accent": "", "lang": "de", "vim": True, "spellcheck": True, "layout": None, "update_check": False,
-            "providers": [dict(DEFAULT_PROVIDER)], "tasks": {t: "claude-code" for t in TASKS}, "tab": "letters"}
+            "providers": [dict(DEFAULT_PROVIDER)], "tasks": {t: "claude-code" for t in TASKS}, "tab": "letters",
+            "keys": {}, "leader": "<Space>", "font_ui": "", "font_mono": "", "font_system": False}
 LOCK = threading.Lock()  # the state file and settings.json are written by the handler and by AI jobs
 JOBS = {}  # "kind:key" -> {"state": "running"|"done"|"error"|"cancelled", "text", ...result, "thread": id}
 SAVE_BACKUP_EVERY = timedelta(minutes=10)  # manual saves keep a version at most this often
@@ -254,12 +258,20 @@ def update_settings(body):
             v = {**s["tasks"], **v}
         elif k == "providers":
             raise ValueError("change providers through /api/providers")
-        elif k in ("vim", "spellcheck", "update_check"):
+        elif k in ("vim", "spellcheck", "update_check", "font_system"):
             v = bool(v)
+        elif k in ("font_ui", "font_mono") and not re.fullmatch(r"[\w \-.]{0,80}", v or ""):
+            raise ValueError("font names may contain letters, digits, spaces, - and . only")
         elif k == "accent" and not re.fullmatch(r"(#[0-9a-fA-F]{6})?", v or ""):
             raise ValueError("accent color must be #rrggbb")
         elif k == "layout" and not (v is None or isinstance(v, dict)):
             raise ValueError("layout must be an object")
+        elif k == "keys" and not (isinstance(v, dict) and len(v) <= 300 and all(
+                isinstance(a, str) and len(a) <= 60 and isinstance(ks, list) and len(ks) <= 12 and all(isinstance(x, str) and len(x) <= 40 for x in ks)
+                for a, ks in v.items())):
+            raise ValueError("keys must map action ids to lists of keys")
+        elif k == "leader" and v not in ("<Space>", "\\", ",", ";"):
+            raise ValueError("unknown leader key")
         s[k] = v
     save_settings(s)
     return s
@@ -999,7 +1011,7 @@ GET = {
     "/api/search/runs": lambda q, b: jobsearch.runs(ROOT),
     "/api/search/run": get_search_run,
     "/api/search/config": lambda q, b: jobsearch.load_config(ROOT),
-    "/api/search/sources": lambda q, b: jobsearch.sources.BUILTIN,
+    "/api/search/sources": lambda q, b: [{**s, "connected": jobsexpress.connected()} if s.get("login") else s for s in jobsearch.sources.BUILTIN],
     "/api/search/status": get_search_status,
     "/api/dirs": lambda q, b: list_dirs(q1(q, "path", "")),
     "/api/rounds": get_rounds,
@@ -1263,6 +1275,8 @@ POST = {
     "/api/search/hide": post_search_hide,
     "/api/search/check": post_search_check,
     "/api/search/test": post_search_test,
+    "/api/jobsexpress/connect": lambda q, b: {"url": jobsexpress.connect_url(f"http://127.0.0.1:{PORT}/oauth/jobsexpress")},
+    "/api/jobsexpress/disconnect": lambda q, b: (jobsexpress.disconnect(), {})[1],
     "/api/posting/check": post_posting_check,
     "/api/search/draft": post_draft,
     "/api/memfile": post_memfile,
@@ -1375,6 +1389,18 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(403, {"error": error})
         if not url.path.startswith("/api/") and self.static(url.path):
             return
+        if url.path == "/oauth/jobsexpress":  # the browser comes back from the sign-in page; state protects against forged calls
+            q = parse_qs(url.query)
+            try:
+                if q.get("error"):
+                    raise ValueError(q.get("error_description", q["error"])[0])
+                jobsexpress.finish(q["code"][0], q["state"][0])
+                text = ok = "jobs.express verbunden / connected."
+            except Exception as e:
+                text, ok = f"jobs.express: {e}", ""
+            back = '<meta http-equiv="refresh" content="1;url=/">' if ok else ""  # back to the board, which restores the open settings
+            page = f'<!doctype html><meta charset=utf-8>{back}<title>jobs.express</title><p>{html.escape(text)}</p><p><a href="/">Zurück zum Board / Back to the board</a></p>'
+            return self.send(200 if ok else 400, page.encode(), "text/html; charset=utf-8")
         self.dispatch(GET, url.path, parse_qs(url.query), {})
 
     def do_POST(self):
@@ -1426,6 +1452,8 @@ def main(argv=None):
         except ValueError:
             print("No data folder yet: the setup starts in the browser.")
     port = int(args[0]) if args else 8765
+    global PORT
+    PORT = port
     thunderbird.CACHE = storage.config_file("mailindex.json.gz")  # the mail index survives a restart
     thunderbird.warm_up()  # mail index in the background so the first search in the pipeline does not wait
     threading.Thread(target=daily_search, daemon=True).start()

@@ -75,7 +75,7 @@ def default_config(root):
     m = re.search(r"## (?:Notenraster|Grading scale)\n(.*?)\n## ", rating, re.S)
     scale = m.group(1).strip() if m else "A direct fit, B worth a look, C borderline. When in doubt, one grade lower."
     return {"fields": fields, "places": places, "centers": [], "radius_km": 60, "remote": True, "max_age_days": 30, "target_min": 15, "target_max": 25,
-            "sources": {"jobs_ch": True, "linkedin": True}, "custom_sources": [], "pages": 1, "linkedin_places": ["Schweiz"], "remote_places": [], "exclude": [],
+            "sources": {"jobs_ch": True, "linkedin": True}, "custom_sources": [], "pages": 1, "linkedin_places": ["Schweiz"], "remote_places": [], "cantons": [], "exclude": [],
             "scale": scale, "provider": "", "hidden": [], "max_details": MAX_DETAILS,
             "companies": [], "auto": False, "auto_hour": 8}
 
@@ -87,10 +87,14 @@ def load_config(root):
     return cfg
 
 
+CANTONS = set("AG AI AR BE BL BS FR GE GL GR JU LU NE NW OW SG SH SO SZ TG TI UR VD VS ZG ZH FL".split())
+
+
 def check_config(cfg):
     """Checks what the person entered for sources and companies; ValueError with the line that does not fit."""
     cfg["sources"] = {k: bool(v) for k, v in cfg["sources"].items() if k in sources.BY_ID}
     cfg["pages"] = min(sources.MAX_PAGES, max(1, int(cfg.get("pages") or 1)))
+    cfg["cantons"] = sorted({c.strip().upper() for c in cfg.get("cantons") or [] if c.strip().upper() in CANTONS})
     cfg["companies"] = [sources.company_line(x) for x in cfg.get("companies") or [] if x.strip()]
     ids, own = set(), []
     for s in cfg.get("custom_sources") or []:
@@ -385,7 +389,8 @@ def _run_claude(root):
     cfg = load_config(root)
     log("Starting claude -p /stellensuche (agentic, needs Claude Code)")
     text = ai.run_claude(f"/stellensuche {constraints(cfg)}", root, timeout=3600,
-                         allowed=["Read", "Write", "Edit", "Glob", "Grep", "WebFetch", "WebSearch", "Skill", "Bash(python:*)", "Bash(python3:*)", "mcp__claude-in-chrome"], task="rate")
+                         allowed=["Read", "Write", "Edit", "Glob", "Grep", "WebFetch", "WebSearch", "Skill", "Bash(python:*)", "Bash(python3:*)", "mcp__claude-in-chrome",
+                                  "mcp__jobs-express__search_jobs", "mcp__jobs-express__get_job", "mcp__jobs-express__search_companies", "mcp__jobs-express__get_company"], task="rate")
     for line in text.splitlines():
         log(line)
     r = runs(root)

@@ -16,6 +16,8 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+
+import jobsexpress
 import xml.etree.ElementTree as ET
 from datetime import date, datetime, timezone
 from email.utils import parsedate_to_datetime
@@ -40,6 +42,7 @@ BUILTIN = [
     {"id": "swissdevjobs", "name": "SwissDevJobs", "kind": "feed", "area": "ch", "match": "title", "url": "https://swissdevjobs.ch/rss",
      "title_format": "{title} @ {company} [{salary}] | {title} @ {company}"},
     {"id": "linkedin", "name": "LinkedIn", "kind": "linkedin", "area": "all"},
+    {"id": "jobs_express", "name": "jobs.express", "kind": "jobsexpress", "area": "employer", "match": "title", "login": True},
     {"id": "arbeitnow", "name": "Arbeitnow", "kind": "feed", "area": "de", "match": "title", "url": "https://www.arbeitnow.com/api/job-board-api?page={page}"},
     {"id": "himalayas", "name": "Himalayas", "kind": "feed", "area": "remote", "remote": True, "match": "title",
      "url": "https://himalayas.app/jobs/api/search?q={term}&page={page}", "place": "locationRestrictions", "link": "guid"},
@@ -317,7 +320,11 @@ def portal_detail(url):
     if m:
         return jobroom_detail(m.group(1))
     m = re.search(r"linkedin\.com/jobs/view/(?:[^/?]*?-)?(\d{6,})", url)
-    return li_detail(m.group(1)) if m else None
+    if m:
+        return li_detail(m.group(1))
+    if jobsexpress.job_id(url) and jobsexpress.connected():
+        return jobsexpress.detail(jobsexpress.job_id(url))
+    return None
 
 
 # ---------- Generic reader: RSS/Atom, JSON, web page ----------
@@ -602,6 +609,8 @@ def ask(src, term, place, page, cfg):
         return jobroom_search(term, days, page)
     if kind == "linkedin":
         return li_search(term, place, days, (page - 1) * 25)
+    if kind == "jobsexpress":
+        return jobsexpress.search(term, days, page, cfg.get("cantons") or [], place == "remote")
     if kind == "ats":
         return ats_parse(src["ats"], src["slug"], get(ATS[src["ats"]].format(slug=src["slug"])), src["company"])
     url = src["url"]
@@ -614,6 +623,11 @@ def plan(src, terms, cfg):
     """The requests of a source: [(field, term, place)], each read for up to `pages(src, cfg)` pages."""
     if src["kind"] in ("jobs", "jobroom") or "{term}" in src.get("url", ""):
         return [(f, t, "") for f, t in terms]
+    if src["kind"] == "jobsexpress":  # one request per field: the service understands OR, which saves requests of the account
+        fields = {}
+        for f, t in terms:
+            fields.setdefault(f, []).append(f'"{t}"' if " " in t else t)
+        return [(f, " OR ".join(ts), p) for f, ts in fields.items() for p in [""] + (["remote"] if cfg.get("remote") else [])]
     if src["kind"] == "linkedin":
         places = [p for p in cfg.get("linkedin_places") or ["Schweiz"] if p] + (["Remote"] if cfg.get("remote") else [])
         return [(f, t, p) for f, t in terms for p in places]
@@ -621,13 +635,16 @@ def plan(src, terms, cfg):
 
 
 def pages(src, cfg):
-    paged = src["kind"] in ("jobs", "jobroom", "linkedin") or "{page}" in src.get("url", "")
+    paged = src["kind"] in ("jobs", "jobroom", "linkedin", "jobsexpress") or "{page}" in src.get("url", "")
     return min(MAX_PAGES, max(1, int(cfg.get("pages") or 1))) if paged else 1
 
 
 def collect(src, terms, cfg, add, log, stop, pause):
     """All jobs of a source through add(job). Returns the line for the result file; errors never end the search."""
     name, wait = src["name"], pause if src["kind"] == "linkedin" else pause / 5
+    if src["kind"] == "jobsexpress" and not jobsexpress.connected():
+        log(f"{name}: not connected, skipped (search settings, sources)")
+        return f"{name} (not connected)"
     words, errors, throttled, found = [t for _, t in terms], 0, 0, 0
     for field, term, place in plan(src, terms, cfg):
         label = " ".join(x for x in (name, f"'{term}'" if term else "", place) if x)
@@ -685,6 +702,8 @@ def detail(c):
         return jobroom_detail(c["id"])
     if c["kind"] == "linkedin":
         return li_detail(c["id"])
+    if c["kind"] == "jobsexpress":
+        return jobsexpress.detail(c["id"])
     text, meta = c.get("text") or "", {}
     if c["source"] == "smartrecruiters":
         text = text or sr_detail(c)
@@ -727,6 +746,8 @@ if __name__ == "__main__":  # self-test without network
     for url, line in (("https://boards.greenhouse.io/acme/jobs/1 Acme Ltd", "greenhouse:acme Acme Ltd"), ("https://acme.jobs.personio.com/", "personio:acme"),
                       ("https://jobs.ashbyhq.com/acme", "ashby:acme"), ("https://apply.workable.com/acme/", "workable:acme"), ("lever:acme", "lever:acme")):
         assert company_line(url) == line, (url, company_line(url))
+    jx = plan(BY_ID["jobs_express"], [("IT", "IT Support"), ("IT", "Helpdesk"), ("Games", "Unity")], {"remote": True})
+    assert jx == [("IT", '"IT Support" OR Helpdesk', ""), ("IT", '"IT Support" OR Helpdesk', "remote"), ("Games", "Unity", ""), ("Games", "Unity", "remote")], jx
     real_get, get = get, lambda *a, **k: '<figcaption class="closed-job__flavor--closed">Es werden keine Bewerbungen mehr angenommen.</figcaption>'
     try:
         li_detail("1")

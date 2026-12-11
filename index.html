@@ -291,6 +291,7 @@
       <button data-sec="general" class="on" data-i18n="s_general">Allgemein</button>
       <button data-sec="look" data-i18n="s_look">Darstellung</button>
       <button data-sec="editor" data-i18n="h_editor">Editor</button>
+      <button data-sec="keys" data-i18n="k_title">Tastatur</button>
       <button data-sec="ai" data-i18n="p_title">KI-Anbieter</button>
       <button data-sec="folder" data-i18n="s_folder">Ordner</button>
     </nav>
@@ -308,6 +309,10 @@
         <h2 data-i18n="s_look">Darstellung</h2>
         <div class="row"><label data-i18n="s_theme">Theme</label><select id="sTheme"><option value="system" data-i18n="th_system">System</option><option value="light" data-i18n="th_light">Hell</option><option value="dark" data-i18n="th_dark">Dunkel</option></select></div>
         <div class="row"><label data-i18n="s_accent">Akzentfarbe</label><span class="swatches" id="swatches"></span><input type="color" id="sAccent"></div>
+        <div class="row"><label data-i18n="s_font_ui">Schrift der Oberfläche</label><span class="fontpick"><input id="sFontUi" data-i18n-ph="s_font_default" autocomplete="off" spellcheck="false"><button type="button" class="fdrop" aria-label="▾">▾</button><div class="flist" hidden></div></span></div>
+        <div class="row"><label data-i18n="s_font_mono">Schrift im Editor und für Code</label><span class="fontpick"><input id="sFontMono" data-i18n-ph="s_font_default" autocomplete="off" spellcheck="false"><button type="button" class="fdrop" aria-label="▾">▾</button><div class="flist" hidden></div></span></div>
+        <div class="row" id="rFontSys"><label data-i18n="s_fonts_load">Installierte Schriften vorschlagen</label><input type="checkbox" id="sFontSys"></div>
+        <div class="hint" data-i18n="s_font_hint"></div>
       </section>
       <section data-sec="editor" hidden>
         <h2 data-i18n="h_editor">Editor</h2>
@@ -349,6 +354,10 @@
         <h3 class="grp" data-i18n="u_title">Verbrauch</h3>
         <div class="hint" data-i18n="u_hint"></div>
         <div id="usage"></div>
+      </section>
+      <section data-sec="keys" hidden>
+        <h2 data-i18n="k_title">Tastatur</h2>
+        <div id="keyset"></div>
       </section>
       <section data-sec="folder" hidden>
         <h2 data-i18n="s_folder">Ordner</h2>
@@ -415,21 +424,8 @@
 <div id="help" class="overlay"><div class="sheet">
   <div class="sheethead"><b data-i18n="h_title">Tastatur</b><button class="icon close" data-i18n-title="close"><svg><use href="#i-close"/></svg></button></div>
   <div class="hgrid">
-    <section><h3 data-i18n="h_list">Liste</h3>
-      <div><kbd>j</kbd><kbd>k</kbd><kbd>gg</kbd><kbd>G</kbd><kbd>&uarr;</kbd><kbd>&darr;</kbd><span data-i18n="h_move"></span></div>
-      <div><kbd>i</kbd><kbd>l</kbd><kbd>Enter</kbd><span data-i18n="h_edit"></span></div>
-      <div><kbd>c</kbd><span data-i18n="h_fb"></span></div>
-      <div><kbd>F</kbd><kbd>S</kbd><kbd>O</kbd><span data-i18n="h_status"></span></div>
-      <div><kbd>A</kbd><span data-i18n="h_apply"></span></div>
-      <div><kbd>o</kbd><kbd>p</kbd><kbd>r</kbd><span data-i18n="h_opr"></span></div>
-      <div><kbd>m</kbd><span data-i18n="h_m"></span></div>
-      <div><kbd>/</kbd><span data-i18n="h_search"></span></div>
-      <div><kbd>z</kbd><span data-i18n="h_z"></span></div>
-      <div><kbd>d</kbd><span data-i18n="h_d"></span></div>
-      <div><kbd>n</kbd><kbd>v</kbd><span data-i18n="h_nv"></span></div>
-      <div><kbd>P</kbd><span data-i18n="h_pin"></span></div>
-    </section>
-    <section><h3 data-i18n="h_editor">Editor (Vim)</h3>
+    <div id="hkeys" class="hkeys"></div>
+    <section><h3 data-i18n="k_ex">Vim-Befehle im Editor</h3>
       <div><kbd>:w</kbd><kbd>:wq</kbd><kbd>:q</kbd><span data-i18n="h_w"></span></div>
       <div><kbd>:final</kbd><kbd>:sent</kbd><kbd>:offen</kbd><span data-i18n="h_st"></span></div>
       <div><kbd>:apply</kbd><span data-i18n="h_apply_ex"></span></div>
@@ -439,17 +435,7 @@
       <div><kbd>:raw</kbd><kbd>:live</kbd><span data-i18n="h_rawlive"></span></div>
       <div><kbd>:only</kbd><kbd>:diff</kbd><kbd>:settings</kbd><kbd>:jobs</kbd><kbd>:letters</kbd><span data-i18n="h_only"></span></div>
     </section>
-    <section><h3 data-i18n="h_all">Überall</h3>
-      <div><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd><kbd>4</kbd><kbd>5</kbd><kbd>gt</kbd><kbd>gT</kbd><span data-i18n="h_tabs"></span></div>
-      <div><kbd>,</kbd><span data-i18n="h_settings"></span></div>
-      <div><kbd>Ctrl K</kbd><kbd>Ctrl P</kbd><kbd>:</kbd><span data-i18n="h_palette"></span></div>
-      <div><kbd>Alt 1</kbd><kbd>Alt 2</kbd><kbd>Alt 3</kbd><span data-i18n="h_alt"></span></div>
-      <div><kbd>Alt h</kbd><kbd>Alt j</kbd><kbd>Alt k</kbd><kbd>Alt l</kbd><span data-i18n="h_hjkl"></span></div>
-      <div><kbd>Ctrl S</kbd><span data-i18n="h_ctrl"></span></div>
-      <div><kbd>Esc</kbd><kbd>q</kbd><span data-i18n="h_back"></span></div>
-      <div><kbd>?</kbd><span data-i18n="h_help"></span></div>
-      <p class="hint" data-i18n="h_drag"></p>
-    </section>
+    <p class="hint" data-i18n="h_drag"></p>
   </div>
 </div></div>
 
@@ -497,5 +483,6 @@
 <script src="pipeline.js"></script>
 <script src="learnings.js"></script>
 <script src="profile.js"></script>
+<script src="keys.js"></script>
 </body>
 </html>

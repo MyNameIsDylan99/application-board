@@ -770,3 +770,26 @@ pre.diffbox div{padding:0 10px}pre.diffbox .del{background:var(--del)}pre.diffbo
   select optgroup legend{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);padding:4px 10px}
 }
 .nohit{margin:10px 12px}.nohit button{margin-left:6px;padding:2px 8px;font-size:12px}
+.jsrc .cantons{width:140px}
+
+/* keys: which-key popup and the keyboard settings */
+#whichkey{position:fixed;right:16px;bottom:44px;z-index:60;background:var(--panel2);border:1px solid var(--line2);border-radius:var(--r);box-shadow:var(--shadow);padding:10px 14px;font-size:12px;max-width:min(560px,calc(100vw - 32px))}
+#whichkey[hidden]{display:none}
+#whichkey>b{display:block;margin-bottom:6px;color:var(--accent);font-family:var(--mono)}
+#whichkey .wkgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:3px 16px}
+#whichkey .wkgrid div{display:flex;gap:8px;align-items:center}
+#whichkey .grp{color:var(--accent)}
+.hkeys{display:contents}
+#keyset .krow label{min-width:220px}
+#keyset .kin{flex:1;min-width:160px;font-family:var(--mono)}
+#keyset .warn{color:var(--warn);font-size:12px}
+#keyset textarea{width:100%;font-family:var(--mono)}
+.fontpick{position:relative;display:inline-flex}
+.fontpick input{min-width:240px;border-top-right-radius:0;border-bottom-right-radius:0}
+.fontpick .fdrop{border-top-left-radius:0;border-bottom-left-radius:0;margin-left:-1px;padding:0 10px}
+.fontpick .flist{position:absolute;left:0;right:0;top:calc(100% + 4px);max-height:300px;overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow);padding:4px;display:flex;flex-direction:column;z-index:30}
+.fontpick .flist[hidden]{display:none}
+.fontpick .flist button{border:0;background:none;text-align:left;padding:5px 8px;border-radius:var(--rs);font-size:14px}
+.fontpick .flist button:hover,.fontpick .flist button.on{background:var(--panel2)}
+.fontpick .flist .fhead{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);padding:8px 8px 3px;border-top:1px solid var(--line);margin-top:4px}
+.fontpick .flist .fhead:first-of-type{border-top:0;margin-top:0}

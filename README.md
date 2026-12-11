@@ -33,6 +33,7 @@ The interface is in German and English (Settings → General). Your data keeps t
   - You can accept hints directly.
 - **Job search:**
   - Portals without login, each switched on and tested on its own: jobs.ch, jobup.ch, job-room.ch and SwissDevJobs (Switzerland), LinkedIn, Arbeitnow (Germany, Europe), Himalayas, Jobicy, Remote OK and We Work Remotely (remote), Work With Indies and Remote Game Jobs (games)
+  - jobs.express: jobs that Swiss employers post only on their own careers pages and on no job board; connect a free jobs.express account once (search settings, sources), optionally limited to cantons
   - Your own sources: the address of an RSS or Atom feed, a JSON interface or a careers page (see below)
   - Watched companies through their public job feeds: Personio, Greenhouse, Lever, SmartRecruiters, Ashby, Recruitee, Workable, Teamtailor; the address of the careers page is enough
   - Optionally once a day by itself while the board runs
@@ -60,7 +61,7 @@ The interface is in German and English (Settings → General). Your data keeps t
 - **MCP:** Claude Desktop, Claude Code or another MCP client can read your applications and profile and save new drafts (see below).
 - **Other:**
   - German and English interface, 25 themes
-  - Command palette (`Ctrl+K`) and keyboard control everywhere
+  - Command palette (`Ctrl+K`) and keyboard control everywhere; every key can be rebound (settings, keyboard), with a leader key and a which-key popup like LazyVim
   - Your working state is remembered and restored the next time you open the board.
   - The whole data folder as one ZIP for a backup (Settings → Folder); an optional check for new versions
 

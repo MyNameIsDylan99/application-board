@@ -461,9 +461,3 @@ $("#pempty button").onclick = () => setView("letters");
 $("#dossier").ondragover = e => { if (dossier && [...e.dataTransfer.items].some(i => i.kind === "file")) { e.preventDefault(); $("#dossier").classList.add("over"); } };
 $("#dossier").ondragleave = e => { if (!$("#dossier").contains(e.relatedTarget)) $("#dossier").classList.remove("over"); };
 $("#dossier").ondrop = e => { const f = e.dataTransfer.files[0]; $("#dossier").classList.remove("over"); if (f) { e.preventDefault(); importEml(f); } };
-function pipeKey(k) {
-  if (k === "Escape" && dossier) { closeDossier(); return true; }
-  if (k === "r") { loadPipe(); return true; }
-  if (k === "a") { pview = pview === "board" ? "agenda" : "board"; renderPipe(); return true; }
-  return false;
-}
