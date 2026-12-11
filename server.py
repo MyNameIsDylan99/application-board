@@ -21,6 +21,7 @@ import mimetypes
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -34,6 +35,7 @@ from urllib.parse import parse_qs, quote, urlparse
 import ai
 import documents
 import finalizing
+import guide
 import jobsearch
 import jobsexpress
 import layout
@@ -58,7 +60,7 @@ THEME_RE = re.compile(r"[a-z0-9-]{1,40}")  # the list of themes lives in app.js/
 LANGS = ("de", "en")
 TASKS = ("feedback", "rate", "draft", "check", "facts", "prepare", "followup", "learnings", "profile")
 OLD_TASKS = {"bewerten": "rate", "entwurf": "draft", "pruefen": "check", "vorbereitung": "prepare", "lernen": "learnings", "profil": "profile"}
-OPTIONAL_TASKS = {"check", "facts"}  # "" means: no AI for this task
+OPTIONAL_TASKS = {"check", "facts", "rate", "draft"}  # "" means: no AI for this task (rate: jobs stay unrated, draft: letter frame only)
 TABS = ("letters", "jobs")
 DEFAULT_PROVIDER = {"id": "claude-code", "name": "Claude Code", "type": "claude-code", "model": "", "base_url": "", "cmd": "", "key_ref": "", "temperature": None, "max_tokens": None}
 DEFAULTS = {"root": str(DEFAULT_ROOT), "theme": "system", "accent": "", "lang": "de", "vim": True, "spellcheck": True, "layout": None, "update_check": False,
@@ -286,6 +288,11 @@ def provider_for(task):
     return {**p, "_task": task}  # the task goes into the usage log
 
 
+def rate_provider():
+    """Provider for rating jobs, or None: without AI the jobs of a search stay unrated cards."""
+    return provider_for("rate") if load_settings()["tasks"].get("rate") else None
+
+
 def save_provider(body):
     """Create or change. The key goes to secrets.json (0600) or stays an env:NAME reference, never into settings.json."""
     s = load_settings()
@@ -351,7 +358,7 @@ def data_folder(p):
 
 
 def list_dirs(path):
-    p = Path(path or ROOT or Path.home()).expanduser().resolve()
+    p = Path(path or ROOT or setup_home()).expanduser().resolve()
     if not p.is_dir():
         raise ValueError("Folder does not exist")
     dirs = sorted((d for d in p.iterdir() if d.is_dir() and not d.name.startswith(".")), key=lambda d: d.name.lower())
@@ -364,8 +371,12 @@ def list_dirs(path):
 OPEN_WITHOUT_FOLDER = {"/api/setup", "/api/settings", "/api/dirs", "/api/providers"}
 
 
+def setup_home():
+    return Path(storage.env("SETUP_HOME") or Path.home())  # tests/onboarding.py points it at a temporary folder
+
+
 def setup_info():
-    return {"needed": ROOT is None, "suggestion": str(Path.home() / ("Bewerbungen" if lang() == "de" else "Applications")), "home": str(Path.home())}
+    return {"needed": ROOT is None, "suggestion": str(setup_home() / ("Bewerbungen" if lang() == "de" else "Applications")), "home": str(setup_home())}
 
 
 def setup(body):
@@ -635,9 +646,11 @@ def run_learnings(everything):
     return {"suggestions": v, "n": len(new), "until": max(r.get("ts", "") for r in new), "existing": [m["file"] for m in memory]}
 
 
-def run_draft(job):
-    res = jobsearch.draft(ROOT, provider_for("draft"), job, lang())
+def run_draft(job, plain=False):
+    res = jobsearch.draft(ROOT, None if plain else provider_for("draft"), job, lang())
     posting = res.pop("posting", "")
+    if plain:
+        return res
     res["facts"], warning = check_facts((ROOT / res["path"]).read_text("utf-8"), "",
                                         "\n".join([userprofile.facts_text(ROOT, userprofile.load(ROOT)), job.get("company", ""), posting]))
     if warning:
@@ -813,6 +826,10 @@ def save_profile_file(key, content, mtime):
 
 def run_suggestion(kind):
     return userprofile.suggestion(provider_for("profile"), ROOT, kind, lang())
+
+
+def run_guide(messages):
+    return guide.reply(provider_for("profile"), ROOT, messages, lang(), len(jobsearch.runs(ROOT)), jobsexpress.connected())
 
 
 # ---------- HTTP routes ----------
@@ -1079,7 +1096,7 @@ def post_search_test(q, body):
 
 def post_search_start(q, body):
     mode = body.get("mode", "builtin")
-    jobsearch.start(ROOT, provider_for("rate") if mode == "builtin" else None, mode, lang())
+    jobsearch.start(ROOT, rate_provider() if mode == "builtin" else None, mode, lang())
     return {"state": "running"}
 
 
@@ -1105,9 +1122,11 @@ def post_draft(q, body):
             job["company"] = re.search(r"^Company:\s*(.+)$", meta, re.M).group(1).strip()
         except (AttributeError, OSError, ValueError) as e:
             raise ValueError(f"Company not found in the posting, please enter it ({e})")
-    provider_for("draft")
+    plain = bool(body.get("plain")) or not load_settings()["tasks"].get("draft")  # without AI: a letter frame to write by hand
+    if not plain:
+        provider_for("draft")
     key = jobsearch.draft_key(job)
-    return {**start_job("draft", key, run_draft, job), "key": key}
+    return {**start_job("draft", key, run_draft, job, plain), "key": key}
 
 
 def post_memfile(q, body):
@@ -1140,6 +1159,11 @@ def post_suggestion(q, body):
         raise ValueError("unknown kind")
     provider_for("profile")  # fail early when no provider is chosen
     return start_job("suggestion", kind, run_suggestion, kind)
+
+
+def post_guide(q, body):
+    provider_for("profile")  # the guide uses the provider of the profile suggestions
+    return start_job("guide", "", run_guide, guide.clean_messages(body.get("messages")))
 
 
 def post_learnings(q, body):
@@ -1283,6 +1307,7 @@ POST = {
     "/api/profile": lambda q, b: {"profile": userprofile.save(ROOT, b)},
     "/api/profile/file": lambda q, b: {"mtime": save_profile_file(b["key"], str(b["content"]), b.get("mtime"))},
     "/api/profile/suggestion": post_suggestion,
+    "/api/guide": post_guide,
     "/api/document": lambda q, b: {"rel": documents.store(ROOT, b["category"], str(b["name"]), base64.b64decode(str(b["data"]), validate=True))},
     "/api/document/delete": lambda q, b: (documents.delete(ROOT, str(b["rel"])), {})[1],
     "/api/setup": lambda q, b: setup(b),
@@ -1431,7 +1456,7 @@ def daily_search(every=300):
             today = date.today().isoformat()
             if ROOT and tried != today and jobsearch.due(ROOT, jobsearch.load_config(ROOT)):
                 tried = today  # one attempt per day, also when it fails
-                jobsearch.start(ROOT, provider_for("rate"), "builtin", lang())
+                jobsearch.start(ROOT, rate_provider(), "builtin", lang())
         except Exception:
             traceback.print_exc()
 
@@ -1452,13 +1477,21 @@ def main(argv=None):
         except ValueError:
             print("No data folder yet: the setup starts in the browser.")
     port = int(args[0]) if args else 8765
+    url = f"http://127.0.0.1:{port}"
+    try:  # already running (a second click on the shortcut): only open the browser
+        socket.create_connection(("127.0.0.1", port), timeout=0.5).close()
+        print(f"Port {port} is already in use, probably by a running board: {url}")
+        if open_browser:
+            webbrowser.open(url)
+        return
+    except OSError:
+        pass
     global PORT
     PORT = port
     thunderbird.CACHE = storage.config_file("mailindex.json.gz")  # the mail index survives a restart
     thunderbird.warm_up()  # mail index in the background so the first search in the pipeline does not wait
     threading.Thread(target=daily_search, daemon=True).start()
     server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
-    url = f"http://127.0.0.1:{port}"
     print(f"Application Board {VERSION}: {url}  Folder: {ROOT or '(none yet)'}  Settings: {storage.config_dir()}  (Ctrl+C quits)")
     if open_browser:
         threading.Timer(0.5, webbrowser.open, (url,)).start()

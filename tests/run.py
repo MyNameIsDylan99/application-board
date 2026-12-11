@@ -25,7 +25,7 @@ APP = Path(__file__).resolve().parents[1]
 # every process started by the tests gets its own config folder: never the real settings, keys or mail index
 os.environ["APPLICATION_BOARD_CONFIG"] = tempfile.mkdtemp(prefix="application-board-test-config-")
 os.environ.pop("BEWERBUNGS_BOARD_CONFIG", None)
-MODULES = ["storage", "ai", "userprofile", "documents", "templates", "thunderbird", "learnings", "pipeline", "finalizing", "sources", "jobsexpress", "jobsearch"]
+MODULES = ["storage", "ai", "userprofile", "documents", "templates", "thunderbird", "learnings", "pipeline", "finalizing", "sources", "jobsexpress", "jobsearch", "guide"]
 FAILED = []
 
 LETTER_DE = """# Infos zur Jobausschreibung
@@ -92,6 +92,8 @@ elif "job interview" in p:
     print("### About\n- x")
 elif "goes with the application" in p:
     print("SUBJECT: Bewerbung als Junior Developer\nGuten Tag Frau Beispiel\n\nAnbei meine Unterlagen.\n\nFreundliche Grüsse")
+elif "setup guide" in p:
+    print("Hallo! Wo suchst du?\n===ACTIONS===\n" + json.dumps([{"type": "details", "values": {"town": "Basel"}}, {"type": "search", "values": {"places": ["Bern"], "bogus": 1}}]) + "\n===END===")
 elif "follow-up e-mail" in p:
     print("SUBJECT: Nachfrage\nGuten Tag\n\nWie ist der Stand?\n\nGruss")
 elif "=== FILE " in p:
@@ -274,7 +276,17 @@ def run_api(a, data, tmp):
     d = a.call("/api/search/draft", {"job": {"text": "Wir suchen eine Person für C#.", "company": "Neu GmbH", "title": "Dev", "tone": "concise"}})
     dj = a.wait("draft", d.get("key", ""))
     check("application drafted from pasted text", dj["state"] == "done" and (data / dj.get("path", "x")).is_file() and "posting" not in dj, dj)
+    d = a.call("/api/search/draft", {"job": {"text": "Wir suchen eine Person für Unity und C#.", "company": "Ohne KI AG", "title": "Unity Dev"}, "plain": True})
+    dj = a.wait("draft", d.get("key", ""))
+    body = (data / dj.get("path", "x")).read_text("utf-8") if dj["state"] == "done" else ""
+    check("application without AI: letter frame with the posting", "# Bewerbungsschreiben" in body and "> Wir suchen eine Person für Unity und C#." in body
+          and "**Bewerbung als Unity Dev**" in body and "Ohne KI AG" not in (tmp / "mock.py.log").read_text("utf-8"), dj)
     check("tone goes into the draft prompt", "Tone of the letter: short and direct" in (tmp / "mock.py.log").read_text("utf-8"))
+    a.call("/api/guide", {"messages": [{"role": "user", "text": "Ich suche Unity-Stellen."}]})
+    g = a.wait("guide", "")
+    check("AI guide answers with checked proposals and writes nothing", g["state"] == "done" and g["text"] == "Hallo! Wo suchst du?"
+          and [x["type"] for x in g["actions"]] == ["details", "search"] and g["actions"][1]["values"] == {"places": ["Bern"]}
+          and a.call("/api/profile")["profile"]["town"] != "Basel", g)
     check("update check off by default", a.call("/api/update") == {"enabled": False})
     status, headers, z = a.call("/api/export", raw=True)
     import io
@@ -348,8 +360,10 @@ def source_tests(a):
     from http.server import BaseHTTPRequestHandler, HTTPServer
 
     class Feed(BaseHTTPRequestHandler):
+        path_of_jobs = "jobs"  # a new path makes new jobs that were never rated
+
         def do_GET(self):
-            items = "".join(f"<item><title>{t}</title><link>http://127.0.0.1:{self.server.server_port}/jobs/{i}</link><description>{'C# and Unity. ' * 60}</description></item>"
+            items = "".join(f"<item><title>{t}</title><link>http://127.0.0.1:{self.server.server_port}/{Feed.path_of_jobs}/{i}</link><description>{'C# and Unity. ' * 60}</description></item>"
                             for i, t in enumerate(("Pixelwerk: Unity Developer", "Pixelwerk: Senior Unity Lead", "Pixelwerk: Cook")))
             self.send_response(200)
             self.end_headers()
@@ -379,6 +393,19 @@ def source_tests(a):
         time.sleep(0.2)
     log = "\n".join(st.get("log", []))
     check("search over an own source", st["state"] == "done" and "Local feed: 2 hits of 3" in log and st["n"]["candidates"] == 1 and st["n"]["rejected"] >= 1, st)
+    # without AI for the rating the jobs still become cards, marked "?"
+    tasks = a.call("/api/settings")["tasks"]
+    a.call("/api/settings", {"tasks": {"rate": ""}})
+    Feed.path_of_jobs = "jobs2"
+    a.call("/api/search/start", {"mode": "builtin"})
+    for _ in range(100):
+        st = a.call("/api/search/status")
+        if st["state"] != "running":
+            break
+        time.sleep(0.2)
+    run = a.call("/api/search/run?name=" + urllib.parse.quote(a.call("/api/search/runs")[0]["name"]))
+    check("search without AI shows unrated cards", st["state"] == "done" and [j["note"] for j in run["jobs"] if "jobs2" in j["link"]] == ["?"], run["jobs"])
+    a.call("/api/settings", {"tasks": {"rate": tasks["rate"]}})
     a.call("/api/search/config", {k: cfg[k] for k in ("sources", "custom_sources", "companies", "exclude", "fields", "places")})
     srv.shutdown()
 

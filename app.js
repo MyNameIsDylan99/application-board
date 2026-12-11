@@ -135,7 +135,8 @@ async function api(url, opt = {}) {
   if (!r.ok) throw Object.assign(new Error(j.error || r.statusText), {status: r.status});
   return j;
 }
-const postJson = (url, b) => api(url, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(b)});
+// every change may finish a step of the onboarding: then the next element to click pulses (profile.js)
+const postJson = (url, b) => api(url, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(b)}).then(r => (globalThis.nudgeSoon?.(), r));
 const post = b => postJson("/api/letter", b);
 
 // ---------- Background jobs (feedback, finalize, preparation, follow-up, suggestions, learnings, drafts) ----------
@@ -803,6 +804,7 @@ function showSec(id) {
   for (const b of $$("#snav button")) b.classList.toggle("on", b.dataset.sec === id);
   for (const sec of $$("#settings section[data-sec]")) sec.hidden = sec.dataset.sec !== id;
   $("#smsg").textContent = "";
+  globalThis.nudgeSoon?.();
 }
 // [id, English name, German name if different]; the color tokens live in app.css. The ids are stored in the settings.
 const THEME_LIST = [["pixel", "Pixel"], ["nord", "Nord"], ["dracula", "Dracula"], ["solarized-light", "Solarized Light", "Solarized Hell"], ["solarized-dark", "Solarized Dark", "Solarized Dunkel"],
@@ -1021,6 +1023,7 @@ function setView(v, save = true) {
     if (v === "knowledge" && !knowledgeLoaded) { knowledgeLoaded = true; loadMemory(); loadLearnings(); }
     if (v === "settings") $("#snav button.on")?.focus();
   }
+  globalThis.nudgeSoon?.();
   if (save && (v === "letters" || v === "jobs") && S.tab !== v) { S.tab = v; postJson("/api/settings", {tab: v}).catch(() => {}); }
 }
 for (const b of $$("#rail [data-view]")) b.onclick = () => setView(b.dataset.view);
@@ -1123,7 +1126,7 @@ async function openRun(name) {
   $("#jmore").hidden = !jdata.other.length;
   renderCards();
 }
-const jnotes = new Set(["A", "B", "C"]);
+const jnotes = new Set(["A", "B", "C", "?"]);  // ?: not rated (no AI for the rating)
 function renderCards() {
   if (!jdata) return;
   const txt = $("#jText").value.trim().toLowerCase(), onlyNew = $("#jOnlyNew").checked, showHidden = $("#jShowHidden").checked;
@@ -1188,6 +1191,7 @@ function setPane(p) {
   for (const [id, b] of [["jresults", "bJResults"], ["jconfig", "bJConfig"], ["jrun", "bJRun"]]) { $("#" + id).hidden = id !== "j" + p; $("#" + b).classList.toggle("on", id === "j" + p); }
   if (p === "config" && !jcfg) loadConfig().catch(e => msg(t("error") + e.message, true));
   if (p === "run") pollRun(true);
+  globalThis.nudgeSoon?.();
 }
 $("#bJResults").onclick = () => setPane("results"); $("#bJConfig").onclick = () => setPane("config"); $("#bJRun").onclick = () => setPane("run");
 
@@ -1325,6 +1329,7 @@ function renderProviders() {
     d.querySelector(".test").onclick = async () => {
       const r = d.querySelector(".res"); r.className = "res"; r.textContent = t("p_testing");
       const j = await postJson("/api/providers/test", {id: p.id}).catch(e => ({ok: false, text: e.message}));
+      if (j.ok) try { localStorage.setItem("rv-ai-ok", "1"); } catch {}  // ticks the step in "First steps"
       r.className = "res " + (j.ok ? "ok" : "fail"); r.textContent = (j.ok ? t("p_ok") + " (" + j.ms + " ms): " : t("p_fail") + ": ") + (j.text || "");
     };
     d.querySelector(".edit").onclick = () => openProviderForm(p);
@@ -1335,7 +1340,7 @@ function renderProviders() {
     el.append(d);
   }
   for (const sel of $$("select[data-task]")) {
-    sel.innerHTML = ("optional" in sel.dataset ? `<option value="">${esc(t("t_check_none"))}</option>` : "") +
+    sel.innerHTML = ("optional" in sel.dataset ? `<option value="">${esc(t(sel.dataset.optional || "t_check_none"))}</option>` : "") +
       (S.providers || []).map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("");
     sel.value = S.tasks?.[sel.dataset.task] ?? "";
     sel.onchange = () => setSetting({tasks: {[sel.dataset.task]: sel.value}});
@@ -1402,24 +1407,27 @@ for (const id of ["#newapp", "#versions", "#followup"]) {
 function openNewApp() {
   if (view !== "letters") setView("letters");
   $("#newForm").reset(); $("#newErr").textContent = "";
+  const ai = !!S.tasks?.draft;  // no AI for drafts: only "Create without AI", and no tone
+  $("#newForm [type=submit]").hidden = !ai; $("#newPlain").classList.toggle("primary", !ai); $("#newForm").tone.closest("label").hidden = !ai;
   $("#newapp").classList.add("on"); $("#newForm").url.focus();
 }
 $("#bNew").onclick = e => { e.stopPropagation(); openNewApp(); };
-$("#newForm").onsubmit = async e => {
-  e.preventDefault();
-  const f = e.target, job = {url: f.url.value.trim(), text: f.text.value.trim(), company: f.company.value.trim(), title: f.title.value.trim(), tone: f.tone.value};
+$("#newPlain").onclick = () => newApp(true);
+$("#newForm").onsubmit = e => { e.preventDefault(); newApp(!S.tasks?.draft); };
+async function newApp(plain) {  // plain: no AI, only the letter frame with the posting
+  const f = $("#newForm"), job = {url: f.url.value.trim(), text: f.text.value.trim(), company: f.company.value.trim(), title: f.title.value.trim(), tone: f.tone.value};
   if (!job.url && !job.text) { $("#newErr").textContent = t("new_need"); return; }
   let r;
-  try { r = await postJson("/api/search/draft", {job}); } catch (err) { $("#newErr").textContent = err.message; return; }
+  try { r = await postJson("/api/search/draft", {job, plain}); } catch (err) { $("#newErr").textContent = err.message; return; }
   $("#newapp").classList.remove("on");
-  const done = runningToast(`${job.company || job.url}: ${t("new_running")}`, "draft", r.key);
+  const done = runningToast(`${job.company || job.url}: ${t(plain ? "new_plain_running" : "new_running")}`, "draft", r.key);
   const j = await waitJob("draft", r.key);
   done();
   if (j.state === "done") {
     msg(t("new_done") + j.path); await refresh();
     const i = ordered().findIndex(x => x.path === j.path); if (i >= 0) go(i);
   } else if (j.state !== "cancelled") msg(t("error") + j.text, true);
-};
+}
 
 // ---------- Earlier versions of a letter (backups before AI rounds and of manual saves) ----------
 let versionPick = null;
@@ -1502,7 +1510,7 @@ function applyPendingScroll() {
 function saveSession() {
   savePos();
   const z = {view, cur: cur?.path || "", active: activePanel, filter: search.value,
-    jrun, jpane: $("#jseg button.on")?.id || "", jtext: $("#jText").value, jnotes: [...jnotes], jnew: $("#jOnlyNew").checked,
+    jrun, jpane: $("#jseg button.on")?.id || "", jtext: $("#jText").value, jgrades: [...jnotes], jnew: $("#jOnlyNew").checked,
     jhidden: $("#jShowHidden").checked, jsort: $("#jSort").value,
     pview: typeof pview !== "undefined" ? pview : "next", dossier: typeof dossier !== "undefined" && dossier?.path || "", tbq: typeof dossier !== "undefined" && dossier?.tb?.q || "",
     wsec: $("#wseg button.on")?.dataset.wsec || "", ssec: $("#snav button.on")?.dataset.sec || "",
@@ -1524,7 +1532,7 @@ async function restoreSession() {
   if (z.jtext != null) $("#jText").value = z.jtext;
   if (z.jsort) $("#jSort").value = {wertung: "score", firma: "company", datei: "file"}[z.jsort] || z.jsort;
   $("#jOnlyNew").checked = !!(z.jnew ?? z.jneu); $("#jShowHidden").checked = !!(z.jhidden ?? z.jaus);
-  if (Array.isArray(z.jnotes)) { jnotes.clear(); for (const n of z.jnotes) jnotes.add(n); for (const b of $$(".jbar .notes button")) b.classList.toggle("on", jnotes.has(b.dataset.note)); }
+  if (Array.isArray(z.jgrades)) { jnotes.clear(); for (const n of z.jgrades) jnotes.add(n); for (const b of $$(".jbar .notes button")) b.classList.toggle("on", jnotes.has(b.dataset.note)); }
   if (z.wsec) $(`#wseg button[data-wsec="${z.wsec}"]`)?.click();
   if (z.ssec) showSec(z.ssec);
   const psec = {angaben: "details", dokumente: "documents", vorlagen: "templates"}[z.psec] || z.psec;

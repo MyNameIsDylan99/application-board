@@ -14,6 +14,8 @@ function profileSection(id) {
   if (id === "text") setTimeout(() => prEd.refresh());
   if (id === "documents") loadDocuments();
   if (id === "templates") loadTemplates();
+  if (id === "guide") openGuide();
+  nudgeSoon();
 }
 for (const b of $$("#prnav button")) b.onclick = () => profileSection(b.dataset.psec);
 
@@ -123,6 +125,7 @@ async function loadFile(key) {
   showSuggestion(null);
   const j = await jobState("suggestion", key);
   if (j.state === "running") waitForSuggestion(key);
+  nudgeSoon();
   return true;
 }
 async function saveFile() {
@@ -167,6 +170,7 @@ function showSuggestion(j) {
     if (await saveFile()) showSuggestion(null);
   };
   $("#bPrDiscard").onclick = () => showSuggestion(null);
+  nudgeSoon();
 }
 
 // ---------- Templates: cover letter and CV ----------
@@ -271,21 +275,141 @@ $("#setupGo").onclick = async () => {
 // ---------- First steps (on top of the profile until everything is done) ----------
 async function firstSteps() {
   const el = $("#prSteps");
-  const [docs, tpl, profileFile] = await Promise.all([api("/api/documents").catch(() => []), api("/api/templates").catch(() => null),
-    api("/api/profile/file?key=profile").catch(() => ({content: ""}))]);
-  const steps = [
+  const [docs, tpl, profileFile, runs] = await Promise.all([api("/api/documents").catch(() => []), api("/api/templates").catch(() => null),
+    api("/api/profile/file?key=profile").catch(() => ({content: ""})), api("/api/search/runs").catch(() => [])]);
+  const aiOk = flag("rv-ai-ok"), noAi = flag("rv-ai-skip") && !aiOk;  // rv-ai-ok: a provider test worked; rv-ai-skip: "without AI"
+  const steps = [  // [place for goTo, done, text]
+    ["ai", aiOk || noAi, noAi ? "fs_ai_skipped" : "fs_ai"],
     ["details", !!(prof?.name && prof?.email), "fs_details"],
     ["documents", docs.length > 0, "fs_documents"],
     // the placeholder text of the example folder (German or English) does not count as a profile
-    ["text", profileFile.content.trim().length > 200 && !/Grundlage für alle Briefe\. Die KI nimmt nur Fakten von hier|Basis for all letters\. The AI only takes facts from here/.test(profileFile.content), "fs_profile"],
+    ["text", profileFile.content.trim().length > 200 && !/Grundlage für alle Briefe\. Die KI nimmt nur Fakten von hier|Basis for all letters\. The AI only takes facts from here/.test(profileFile.content), noAi ? "fs_profile_self" : "fs_profile"],
     ["templates", !!tpl?.list.some(v => v.kind === "cover_letter" && v.check.ok), "fs_template"],
+    ["search", runs.length > 0, "fs_search"],
   ];
-  el.hidden = steps.every(s => s[1]);
-  el.innerHTML = `<h3>${t("fs_title")}</h3><ol>` + steps.map(([sec, ok, k]) => `<li class="${ok ? "ok" : ""}"><button data-psec="${sec}">${ok ? "✓" : "○"} ${t(k)}</button></li>`).join("") + "</ol>";
-  for (const b of el.querySelectorAll("button")) b.onclick = () => profileSection(b.dataset.psec);
+  el.hidden = stepsOff() || steps.every(s => s[1]);
+  el.innerHTML = `<h3>${t("fs_title")}</h3><ol>` + steps.map(([id, ok, k], i) => `<li class="${ok ? "ok" : ""}"><button data-step="${i}">${ok ? "✓" : "○"} ${t(k)}</button>` +
+    (id === "ai" && !ok ? ` <button class="fsskip">${t("fs_skip")}</button>` : "") + `</li>`).join("") +
+    `</ol>${noAi ? "" : `<button class="gdstart">✦ ${t("fs_guide")}</button>`}<p class="hint">${t("fs_tip")} <button class="fsoff">${t("fs_off")}</button></p>`;
+  for (const b of el.querySelectorAll("[data-step]")) b.onclick = () => goTo(steps[b.dataset.step][0]);
+  if (el.querySelector(".gdstart")) el.querySelector(".gdstart").onclick = () => profileSection("guide");
+  if (el.querySelector(".fsskip")) el.querySelector(".fsskip").onclick = skipAi;
+  el.querySelector(".fsoff").onclick = () => { try { localStorage.setItem("rv-steps-off", "1"); } catch {} el.hidden = true; nudge(); };
+  return el.hidden ? null : steps.find(s => !s[1])?.[0];  // the first open step
 }
+
+// ---------- Onboarding: the next element to click for the first open step pulses ----------
+// From wherever the person is: the side bar, then the section, then the field or button of the step.
+let nudgeSeq = 0, nudgeTimer = null;
+function flag(k) { try { return !!localStorage.getItem(k); } catch { return false; } }
+const stepsOff = () => flag("rv-steps-off");
+// "Without AI": the tasks that have a way without AI use it (unrated jobs, letter frames, fixed checks only)
+async function skipAi() {
+  try { localStorage.setItem("rv-ai-skip", "1"); } catch {}
+  await setSetting({tasks: {rate: "", draft: "", check: "", facts: ""}});
+  msg(t("fs_skipped_msg"));
+}
+function nudgeTarget(step) {
+  const psec = $("#prnav button.on")?.dataset.psec, sec = $("#snav button.on")?.dataset.sec;
+  if (step === "ai") return view !== "settings" ? "#bSettings" : sec !== "ai" ? '#snav [data-sec="ai"]' : "#plist .prov .test";
+  if (step === "search") return view !== "jobs" ? '#rail [data-view="jobs"]' : !$("#jrun").hidden ? null : $("#jconfig").hidden ? "#bJConfig" : "#bJStartTop";
+  if (view !== "profile") return '#rail [data-view="profile"]';
+  if (psec === "guide") return null;  // the AI guide leads by itself
+  if (psec !== step) return `#prnav [data-psec="${step}"]`;
+  if (step === "details") { const f = $("#prForm"); return !f.name.value.trim() ? "#prForm [name=name]" : !f.email.value.includes("@") ? "#prForm [name=email]" : "#prForm .btns .primary"; }
+  if (step === "documents") return "#prDrop";
+  if (step === "text") return prFile !== "profile" ? "#prFileSelect" : !$("#prSuggestion").hidden ? "#bPrAccept" : flag("rv-ai-ok") ? "#bPrSuggest" : "#prEditor";
+  if (step === "templates") return '.tplcard[data-kind="cover_letter"] .tpllayouts button';
+}
+async function nudge() {
+  const seq = ++nudgeSeq;
+  let step = null;
+  if (!stepsOff() && !$("#setup").classList.contains("on")) {
+    try { if (!profLoaded) await loadProfile(); step = await firstSteps(); } catch {}
+  }
+  if (seq !== nudgeSeq) return;  // a newer call is on its way
+  for (const el of $$(".nudge")) el.classList.remove("nudge");
+  const sel = step && nudgeTarget(step);
+  if (sel) $(sel)?.classList.add("nudge");
+  // once the AI works, the offer of the AI guide pulses too, until the guide was used
+  if (step && flag("rv-ai-ok") && view === "profile" && $("#prnav button.on")?.dataset.psec !== "guide" && !guideLog.length) $("#prSteps .gdstart")?.classList.add("nudge");
+}
+function nudgeSoon() { clearTimeout(nudgeTimer); nudgeTimer = setTimeout(nudge, 250); }
 
 function openProfile() {
   if (!profLoaded) loadProfile().then(firstSteps); else firstSteps();
   profileSection($("#prnav button.on")?.dataset.psec || "details");
 }
+
+// ---------- AI guide: a conversation that proposes changes; only "Apply" writes them (guide.py) ----------
+const GO = {ai: () => { setView("settings"); showSec("ai"); }, search: () => { setView("jobs"); setPane("config"); }};
+const goTo = to => (GO[to] || (() => { setView("profile"); profileSection(to); }))();
+let guideLog = [], guideWaiting = false;  // [{role: "user"|"guide", text, actions: [{type, ..., old, done}]}]
+try { guideLog = JSON.parse(localStorage.getItem("rv-guide") || "[]"); } catch {}
+const saveGuide = () => { try { localStorage.setItem("rv-guide", JSON.stringify(guideLog)); } catch {} };
+const asText = v => v && typeof v === "object" ? (Array.isArray(v) ? v.map(asText).join(", ") : Object.entries(v).map(([k, x]) => `${k}: ${asText(x)}`).join("; ")) : String(v ?? "");
+const asLines = o => Object.entries(o).map(([k, v]) => k === "fields" ? v.map(f => `${f.name}: ${asText(f.terms)}`).join("\n") : `${k}: ${asText(v)}`).join("\n");
+
+function actionHtml(a, i, k) {
+  const ids = `data-i="${i}" data-k="${k}"`;
+  if (a.type === "go") return `<div class="btns"><button data-act="go" ${ids}>${esc(a.label || t("gd_go"))} →</button></div>`;
+  const title = a.type === "file" ? `${t("gd_a_file")}: ${t("pr_f_" + a.key)}` : t("gd_a_" + a.type);
+  const body = a.type === "file" ? diffHtml(a.old, a.content) : a.type === "template" ? esc(t("gd_layout_" + a.layout)) : diffHtml(asLines(a.old), asLines(a.values));
+  const foot = a.done ? `<span class="hint">${t(a.done === "applied" ? "gd_applied" : "gd_discarded")}</span>`
+    : `<button class="primary" data-act="apply" ${ids}>${t("accept")}</button><button data-act="discard" ${ids}>${t("lr_discard")}</button>`;
+  return `<div class="gact"><h4>${esc(title)}</h4>${a.type === "template" ? `<p>${body}</p>` : `<pre class="diffbox">${body}</pre>`}<div class="btns">${foot}</div></div>`;
+}
+function renderGuide() {
+  const el = $("#gdLog");
+  el.innerHTML = `<div class="gmsg guide"><div class="md">${md(t("gd_hello"))}</div></div>` + guideLog.map((m, i) => m.role === "user"
+    ? `<div class="gmsg user">${esc(m.text)}</div>`
+    : `<div class="gmsg guide"><div class="md">${md(m.text)}</div>${(m.actions || []).map((a, k) => actionHtml(a, i, k)).join("")}</div>`).join("");
+  for (const b of el.querySelectorAll("[data-act]")) b.onclick = () => guideAction(+b.dataset.i, +b.dataset.k, b.dataset.act);
+  el.scrollTop = el.scrollHeight;
+}
+async function applyAction(a) {
+  if (a.type === "details") { await postJson("/api/profile", a.values); await loadProfile(); }
+  else if (a.type === "file") {
+    if (prFile === a.key && prDirty) throw new Error(t("gd_dirty"));
+    const cur = await api("/api/profile/file?key=" + a.key);
+    if (cur.content !== a.old) throw new Error(t("gd_stale"));  // changed since the proposal: the diff would lie
+    await postJson("/api/profile/file", {key: a.key, content: a.content, mtime: cur.mtime});
+    if (prFile === a.key) { prMtime = ""; await loadFile(a.key); }
+  } else if (a.type === "search") { jcfg = await postJson("/api/search/config", a.values); renderConfig(); }
+  else if (a.type === "template") {
+    const r = await postJson("/api/templates/generate", {kind: "cover_letter", layout: a.layout});
+    if (!r.check.ok) throw new Error(t("gd_tpl_fail"));
+    const tp = await api("/api/templates");
+    await postJson("/api/profile", {templates: {...tp.chosen, cover_letter: r.rel}});
+  }
+}
+async function guideAction(i, k, act) {
+  const a = guideLog[i].actions[k];
+  if (act === "go") return goTo(a.to);
+  if (act === "apply") try { await applyAction(a); } catch (e) { msg(t("error") + e.message, true); return; }
+  a.done = act === "apply" ? "applied" : "discarded"; saveGuide(); renderGuide();
+  if (act === "apply") { msg(t("saved")); firstSteps(); }
+}
+async function guideSend() {
+  const text = $("#gdInput").value.trim();
+  if (!text || guideWaiting) return;
+  guideLog.push({role: "user", text}); $("#gdInput").value = ""; saveGuide(); renderGuide();
+  try { await postJson("/api/guide", {messages: guideLog.map(m => ({role: m.role, text: m.text}))}); }
+  catch (e) { msg(t("error") + e.message, true); return; }
+  waitForGuide();
+}
+async function waitForGuide() {
+  guideWaiting = true; $("#gdBusy").hidden = false; $("#gdSend").disabled = true;
+  const j = await waitJob("guide", "", 2000);
+  guideWaiting = false; $("#gdBusy").hidden = true; $("#gdSend").disabled = false;
+  if (j.state === "done") { guideLog.push({role: "guide", text: j.text, actions: j.actions}); saveGuide(); renderGuide(); }
+  else if (j.state === "error") msg(t("error") + j.text, true);
+}
+async function openGuide() {
+  renderGuide(); $("#gdInput").focus();
+  if (!guideWaiting && (await jobState("guide", "")).state === "running") waitForGuide();  // e.g. after a reload
+}
+$("#gdSend").onclick = guideSend;
+$("#gdInput").onkeydown = e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); guideSend(); } };
+$("#gdCancel").onclick = () => cancelJob("guide", "");
+$("#gdReset").onclick = () => { if (guideWaiting) return; guideLog = []; saveGuide(); renderGuide(); };

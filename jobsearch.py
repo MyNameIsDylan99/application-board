@@ -31,14 +31,14 @@ _stop = threading.Event()
 
 # Labels of the result file per language. The parser accepts both.
 LABELS = {
-    "de": {"grades": {"A": "A, passt direkt", "B": "B, lohnt einen Blick", "C": "C, Grenzfaelle"}, "at": " bei ", "new": "`NEU`",
+    "de": {"grades": {"A": "A, passt direkt", "B": "B, lohnt einen Blick", "C": "C, Grenzfaelle", "?": "?, nicht bewertet"}, "at": " bei ", "new": "`NEU`",
            "applied": "SCHON BEWORBEN", "title": "Stellensuche", "fields": "Suchfelder", "regions": "Regionen", "sources": "Quellen",
            "result": "Ergebnis", "link": "Link", "score": "Wertung", "workload": "Pensum, Start", "pros": "Dafuer", "gaps": "Luecken",
            "hint": "Hinweis", "also": "Auch auf", "rejected": "Aussortiert", "unverifiable": "Nicht pruefbar", "folder": "Ordner", "unknown_place": "Ort unbekannt",
            "no_gap": "keine wesentliche", "deadline": "Frist laut Portal", "radius": "Umkreis rund {km} km", "remote": ", sowie Remote",
            "none": "keine", "via": "eingebaute Suche des Boards, Bewertung per {p}", "provider": "KI-Anbieter",
            "count": "{n} Stellen", "new_since": ", davon {n} neu seit dem Lauf vom {d}", "first": " (erster Lauf, alle neu)"},
-    "en": {"grades": {"A": "A, direct fit", "B": "B, worth a look", "C": "C, borderline"}, "at": " at ", "new": "`NEW`",
+    "en": {"grades": {"A": "A, direct fit", "B": "B, worth a look", "C": "C, borderline", "?": "?, not rated"}, "at": " at ", "new": "`NEW`",
            "applied": "ALREADY APPLIED", "title": "Job search", "fields": "Fields", "regions": "Regions", "sources": "Sources",
            "result": "Result", "link": "Link", "score": "Score", "workload": "Workload, start", "pros": "Pros", "gaps": "Gaps",
            "hint": "Note", "also": "Also on", "rejected": "Rejected", "unverifiable": "Not verifiable", "folder": "folder", "unknown_place": "place unknown",
@@ -134,7 +134,7 @@ def parse_run(text):
     intro = [l for l in sections[0].split("\n") if l.strip() and not l.startswith(("# ", "**"))]
     for sec in sections[1:]:
         name, _, body = sec.partition("\n")
-        if re.match(r"[ABC]\s*[,:]", name.strip()):
+        if re.match(r"[ABC?]\s*[,:]", name.strip()):  # ?: not rated (no AI for the rating, or it failed)
             for block in re.split(r"^### ", body, flags=re.M)[1:]:
                 jobs.append(parse_job(name.strip()[0], block))
         else:
@@ -498,13 +498,13 @@ def _run(root, provider, lang="de"):
             b = earlier.get(c["norm"])
             if b:  # still open (checked above), rated in an earlier run: no new AI call
                 RUN["n"]["reused"] = RUN["n"].get("reused", 0) + 1
-            else:
+            elif provider:
                 b = rate(provider, cfg, profile, c, text, root, prof, lang, examples)
+            else:  # no AI for the rating: the job still becomes a card
+                b = UNRATED
         except Exception as e:
-            unverifiable.append((c, f"rating failed: {str(e)[:100]}"))
-            RUN["n"]["unverifiable"] += 1
+            b = {**UNRATED, "hint": f"rating failed: {str(e)[:100]}"}
             log(f"rating failed: {c['company']}: {e}")
-            continue
         if b["note"] == "X":
             rejected.append((c, b["reason"] or "exclusion criterion"))
             RUN["n"]["rejected"] += 1
@@ -534,6 +534,9 @@ def fair_order(jobs, terms):
     return sorted(jobs, key=lambda c: (not sources.term_match(c["title"], terms), c["_i"]))
 
 
+UNRATED = {"note": "?", "score": 0, "pros": "", "gaps": "", "hint": "", "reason": ""}
+
+
 def write_run(root, cfg, rated, rejected, unverifiable, source_notes, known, lang="de"):
     L = LABELS.get(lang, LABELS["de"])
     today = date.today().isoformat()
@@ -561,11 +564,13 @@ def write_run(root, cfg, rated, rejected, unverifiable, source_notes, known, lan
         for c in group:
             out.append(f"### {c['title']}{L['at']}{c['company']}, {c['place'] or L['unknown_place']}" + (f" {L['new']}" if marker and c.get("new") else ""))
             out.append(f"- **{L['link']}:** {c['url']}")
-            out.append(f"- **{L['score']}:** {c['score']}/10")
+            if c["note"] != "?":
+                out.append(f"- **{L['score']}:** {c['score']}/10")
             if c.get("deadline"):
                 out.append(f"- **{L['workload']}:** {L['deadline']} {c['deadline']}")
-            out.append(f"- **{L['pros']}:** {c['pros']}")
-            out.append(f"- **{L['gaps']}:** {c['gaps'] or L['no_gap']}")
+            if c["note"] != "?":
+                out.append(f"- **{L['pros']}:** {c['pros']}")
+                out.append(f"- **{L['gaps']}:** {c['gaps'] or L['no_gap']}")
             hints = [f"`{L['applied']}`, {L['folder']} {lay.rel('apps')}/{c['applied']}"] if c.get("applied") else []
             if c.get("hint"):
                 hints.append(c["hint"])
@@ -657,9 +662,40 @@ def draft_key(job):
     return job.get("url") or "text:" + hashlib.sha1(job.get("text", "").encode()).hexdigest()[:12]
 
 
+def posting_lang(posting, default="de"):
+    if re.search(r"\b(the|and|you|we|our|with)\b", posting[:3000]) and not re.search(r"\b(und|wir|Sie|mit|der)\b", posting[:3000]):
+        return "en"
+    return "de" if re.search(r"\b(und|wir|Sie|mit|der)\b", posting[:3000]) else default
+
+
+def today_text(lang):
+    d = date.today()
+    return f"{d.day}. {MONTHS['de'][d.month - 1]} {d.year}" if lang == "de" else f"{MONTHS['en'][d.month - 1]} {d.day}, {d.year}"
+
+
+def skeleton(prof, job, company, posting, lang="de"):
+    """Application file without AI: job info with the posting, empty mapping, a letter frame from the profile."""
+    ll = posting_lang(posting, lang)
+    h, de = HEADINGS[ll], ll == "de"
+    title, url = job.get("title", ""), job.get("url", "")
+    sender = "\n".join(x for x in [prof.get("name") or "<Name>", *(prof.get("address") or "").splitlines(), ", ".join(x for x in (prof.get("phone"), prof.get("email")) if x)] if x)
+    quoted = "\n".join("> " + line if line.strip() else ">" for line in posting.strip()[:20000].splitlines())
+    return "\n".join([
+        h["h_info"], f"**{h['f_title']}:** {title}", f"**{h['f_company']}:** {company}", f"**{h['f_contact']}:** ",
+        f"**Link:** {url}", f"**{h['f_place']}:** {job.get('place', '')}", "",
+        h["h_tasks"], "", h["h_req"], "", "## Anzeige" if de else "## Posting", "", quoted, "",
+        "# Requirements & Skills Mapping", "", h["h_letter"], "", sender, "", company, "",
+        f"{prof.get('town') or ('<Ort>' if de else '<Town>')}, {today_text(ll)}", "",
+        f"**{'Bewerbung als' if de else 'Application for'} {title or ('<Stelle>' if de else '<position>')}**", "",
+        "Sehr geehrte Damen und Herren" if de else "Dear Sir or Madam", "",
+        "<Dein Text>" if de else "<Your text>", "",
+        "Freundliche Grüsse" if de else "Kind regards", prof.get("name") or "<Name>", ""])
+
+
 def draft(root, provider, job, lang="de"):
     """Writes a new applications/<company>/letter_<company>.md (never overwriting) from a posting.
-    job: {url and/or text (pasted posting), company, title, place, md}. Returns {"text": summary, "path": rel}."""
+    job: {url and/or text (pasted posting), company, title, place, md}. Returns {"text": summary, "path": rel}.
+    provider None: no AI, the file gets the structure, the posting and a letter frame (skeleton)."""
     url = job.get("url", "")
     company = job.get("company") or "Unknown"
     lay = layout.get(root)
@@ -678,7 +714,10 @@ def draft(root, provider, job, lang="de"):
     rules = userprofile.rules(prof)
     if TONES.get(job.get("tone", "")):
         rules = (rules + "\n" if rules else "") + f"- Tone of the letter: {TONES[job['tone']]}"
-    if provider["type"] == "claude-code":
+    if not provider:  # without AI: the structure with the posting, the letter is written by hand
+        storage.write_atomic(p, userprofile.ss(skeleton(prof, job, company, posting, lang), prof))
+        text = "Letter template created; write the letter yourself." if lang == "en" else "Briefvorlage angelegt; den Brief schreibst du selbst."
+    elif provider["type"] == "claude-code":
         prompt = (f"Write an application for {userprofile.person(prof)} for the job {url or '(posting below)'} ({job.get('title', '')} at {company}). "
                   f"Follow the structure of the existing letters under {lay.rel('apps')}/ (job info, # Requirements & Skills Mapping, letter). "
                   f"Read {prof['files']['profile']} and {prof['files']['style']} first. "
@@ -695,10 +734,8 @@ def draft(root, provider, job, lang="de"):
         if other:
             text += "\n\n" + ("Warning: also changed: " if lang == "en" else "Achtung, ausserdem geändert: ") + ", ".join(other[:10])
     else:
-        today = date.today()
-        letter_lang = "en" if re.search(r"\b(the|and|you|we|our|with)\b", posting[:3000]) and not re.search(r"\b(und|wir|Sie|mit|der)\b", posting[:3000]) else "de"
-        h = HEADINGS[letter_lang]
-        when = f"{today.day}. {MONTHS['de'][today.month - 1]} {today.year}" if letter_lang == "de" else f"{MONTHS['en'][today.month - 1]} {today.day}, {today.year}"
+        letter_lang = posting_lang(posting)
+        h, when = HEADINGS[letter_lang], today_text(letter_lang)
         out = ai.complete(provider, DRAFT_PROMPT.format(person=userprofile.person(prof), town=prof.get("town") or "<town>", rules=rules, date=when,
                                                         language=language, profile=profile, style=style, b1=examples[0], b2=examples[1], url=url,
                                                         posting=ai.clip(posting, 9000, "posting"), **h),

@@ -116,7 +116,7 @@
       <div class="seg" id="jseg"><button id="bJResults" class="on" data-i18n="j_results">Ergebnisse</button><button id="bJRun" data-i18n="j_run">Suche starten</button><button id="bJConfig" data-i18n="j_config">Sucheinstellungen</button></div>
       <div id="jresults">
         <div class="jbar">
-          <span class="notes"><button data-note="A" class="on">A</button><button data-note="B" class="on">B</button><button data-note="C" class="on">C</button></span>
+          <span class="notes"><button data-note="A" class="on">A</button><button data-note="B" class="on">B</button><button data-note="C" class="on">C</button><button data-note="?" class="on" data-i18n-title="j_unrated" title="nicht bewertet">?</button></span>
           <label class="chip"><input type="checkbox" id="jOnlyNew"><span data-i18n="j_only_new">nur NEU</span></label>
           <label class="chip"><input type="checkbox" id="jShowHidden"><span data-i18n="j_show_hidden">Ausgeblendete zeigen</span></label>
           <select id="jSort" data-i18n-title="j_sort"><option value="score" data-i18n="j_sort_score">Wertung</option><option value="file" data-i18n="j_sort_file">Note, wie in der Datei</option><option value="company" data-i18n="j_sort_company">Firma A bis Z</option></select>
@@ -192,6 +192,7 @@
       <button data-psec="documents" data-i18n="pr_docs">Dokumente</button>
       <button data-psec="text" data-i18n="pr_text_section">Profiltext</button>
       <button data-psec="templates" data-i18n="tpl_title">Vorlagen</button>
+      <button data-psec="guide" data-i18n="gd_title">KI-Begleiter</button>
     </nav>
     <div class="page">
       <div id="prSteps" hidden></div>
@@ -263,6 +264,14 @@
             <iframe class="tplpreview" data-i18n-title="preview" title="Vorschau" hidden></iframe>
           </div>
         </div>
+      </section>
+      <section data-psec="guide" hidden>
+        <h2 data-i18n="gd_title">KI-Begleiter</h2>
+        <div class="hint" data-i18n="gd_hint"></div>
+        <div id="gdLog"></div>
+        <div id="gdBusy" hidden><span data-i18n="gd_thinking">Die KI schreibt …</span> <button id="gdCancel" data-i18n="cancel">Abbrechen</button></div>
+        <textarea id="gdInput" rows="3" data-i18n-ph="gd_ph"></textarea>
+        <div class="btns"><button class="primary" id="gdSend" data-i18n="gd_send">Senden</button><button id="gdReset" data-i18n="gd_reset">Neu anfangen</button></div>
       </section>
     </div>
   </div>
@@ -341,8 +350,8 @@
         </form>
         <h3 class="grp" data-i18n="p_tasks">Aufgaben</h3>
         <div class="row"><label data-i18n="t_feedback">Feedback umsetzen</label><select id="tFeedback" data-task="feedback"></select></div>
-        <div class="row"><label data-i18n="t_rate">Stellen bewerten</label><select id="tRate" data-task="rate"></select></div>
-        <div class="row"><label data-i18n="t_draft">Bewerbung entwerfen</label><select id="tDraft" data-task="draft"></select></div>
+        <div class="row"><label data-i18n="t_rate">Stellen bewerten</label><select id="tRate" data-task="rate" data-optional="t_rate_none"></select></div>
+        <div class="row"><label data-i18n="t_draft">Bewerbung entwerfen</label><select id="tDraft" data-task="draft" data-optional="t_draft_none"></select></div>
         <div class="row"><label data-i18n="t_profile">Profil und Stil vorschlagen</label><select id="tProfile" data-task="profile"></select></div>
         <div class="row"><label data-i18n="t_learnings">Learnings zusammenfassen</label><select id="tLearnings" data-task="learnings"></select></div>
         <div class="row"><label data-i18n="t_prepare">Gesprächsvorbereitung</label><select id="tPrepare" data-task="prepare"></select></div>
@@ -448,7 +457,7 @@
     <label><span data-i18n="new_company">Firma (bei jobs.ch, jobup.ch, job-room.ch und LinkedIn automatisch)</span><input name="company"></label>
     <label><span data-i18n="new_title">Stelle (optional)</span><input name="title"></label>
     <label><span data-i18n="new_tone">Ton</span><select name="tone"><option value="" data-i18n="tone_default">wie bisher</option><option value="formal" data-i18n="tone_formal">förmlich</option><option value="warm" data-i18n="tone_warm">herzlich</option><option value="concise" data-i18n="tone_concise">knapp</option></select></label>
-    <div class="wide btns"><span id="newErr" class="err"></span><button type="submit" class="primary" data-i18n="new_go">Entwurf schreiben</button></div>
+    <div class="wide btns"><span id="newErr" class="err"></span><button type="button" id="newPlain" data-i18n="new_plain">Ohne KI anlegen</button><button type="submit" class="primary" data-i18n="new_go">Entwurf schreiben</button></div>
   </form>
 </div></div>
 <div id="versions" class="overlay"><div class="sheet">

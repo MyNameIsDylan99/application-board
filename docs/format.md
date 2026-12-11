@@ -4,6 +4,54 @@ Everything the board knows lives in plain files in your data folder. You can edi
 reads them again on the next refresh. Inside letters, logs and job search files German and English labels are both
 accepted. Data folders of the first versions use German folder, file and key names (see "Old data folders" at the end).
 
+## Data folder
+
+App and data are separate. This repository contains only general code; everything personal lives in the data folder:
+
+```
+<data folder>/
+  application-board.json           # profile: name, town, e-mail, file names, writing rules, the paths below
+  profile/
+    documents/<category>/          # uploaded certificates, CVs, diplomas, letters (cvs, certificates, diplomas, letters, other)
+    profile.md                     # your CV as text: the only source of facts for the AI
+    style.md                       # writing style
+    search-profile.md              # search fields (**1. Name.** … Search terms: …), commuting distance, exclusions
+    grading.md                     # grading scale A/B/C of the job search
+    cv.md                          # CV content: # title, ## section, ### period | title | place, - point
+    templates/                     # generated and uploaded Word templates (created by the app)
+  applications/
+    <company>/
+      letter_<X>.md                # job info, requirements mapping, then the letter under "# Cover Letter" or "# Bewerbungsschreiben"
+      log_<X>.md                   # pipeline: events, preparation, notes (created by the app)
+      CL_<name>_<company>_MMYY.docx/.pdf   # created by finalizing
+    _review/                       # state.json (status, phase, feedback), feedback_log.jsonl, backups/ (created by the app)
+    _jobsearch/                    # jobsearch_<date>.md runs, history.jsonl, postings.json, search.json (search fields, places, ...)
+```
+
+## Profile: `application-board.json`
+
+Example in `example/`, fields and defaults in `userprofile.py`.
+
+| Field | Purpose |
+|---|---|
+| `name`, `email` | Appear like this in the Word template and serve as anchors when finalizing; also mark your own mails as "mail out" |
+| `town` | Your town, shown after the title in the CV header |
+| `phone`, `address`, `photo`, `signature` | Phone, address, photo and signature for templates; photo and signature as paths in the data folder |
+| `templates` | Chosen Word templates `{"cover_letter": "...", "cv": "..."}`; empty means automatic |
+| `document_folders` | Existing folders that count as documents (`[{"path": "Certificates", "category": "certificates"}]`), read only |
+| `file_names` | Pattern for cover letter and CV, placeholders `{name}`, `{company}`, `{mmyy}` |
+| `rules` | Writing rules that go into every AI prompt |
+| `swiss_ss` | Swiss spelling: replace "ß" with "ss" in AI texts |
+| `rule_check` | Rule check in the editor: `{"words_min": 300, "words_max": 350, "chars": ["ß", " - "]}`; 0 or empty means no check |
+| `files` | Where profile, style, search profile, grading scale and CV content live (relative to the data folder) |
+
+Which Word template finalizing uses:
+
+- It uses the Word template chosen under Profile → Templates (`templates` in `application-board.json`).
+- If none is chosen, it uses the most recently changed earlier file that matches the file name pattern, in the language of the letter.
+- You can generate a cover letter template there from your details.
+- Without a CV template, only the cover letter is created.
+
 ## Application letter: `applications/<company>/letter_<X>.md`
 
 One folder per company, one file per application. The file name must start with `letter`. The file
@@ -85,7 +133,7 @@ Event types: `Mail in` (Mail rein), `Mail out` (Mail raus), `Appointment` (Termi
 
 **Quellen:** jobs.ch (12)                      (any **Label:** lines form the header)
 
-## A, passt direkt                            (sections starting with A, B or C followed by , or :)
+## A, passt direkt                            (sections starting with A, B, C or ? followed by , or :; ? = not rated)
 
 ### Junior Developer bei Example Ltd, Bern `NEU`     (or: ... at ..., `NEW`)
 - **Link:** https://...
@@ -108,7 +156,7 @@ Event types: `Mail in` (Mail rein), `Mail out` (Mail raus), `Appointment` (Termi
 | `applications/_jobsearch/search.json` | job search settings: fields with search terms, places, `sources` (id of the catalogue in `sources.py`: on or off), `custom_sources`, `companies` ... |
 | `applications/_jobsearch/history.jsonl` | every job found so far, to mark new ones |
 | `applications/_jobsearch/postings.json` | result of "Still open?" per posting link |
-| `application-board.json` | your profile, see the README |
+| `application-board.json` | your profile, see above |
 
 ## Old data folders
 

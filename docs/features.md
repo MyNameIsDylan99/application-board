@@ -1,0 +1,60 @@
+# Features
+
+
+- **Applications:**
+  - List or board view (Open, Final, Sent), plus an archive for finished ones; pinned applications stay at the top
+  - New application from a link or a pasted posting (`n`): the AI writes the draft, in the tone you pick (formal, warm, concise)
+  - Earlier versions of every letter with diff and restore (`v`)
+  - Spell check in the language of the letter, and a rule check (word range, forbidden characters) from your profile
+  - Editor with Vim mode and live Markdown, preview, freely arranged panels
+  - Write feedback for the AI and apply it with one click, with diff and undo
+  - Fact check after every AI round: numbers and names (years, percentages, C#, AWS …) found neither in the profile nor in the posting are listed to check; optionally an AI also reads the new sentences against profile and posting
+  - The requirements of the posting from the mapping as chips above the feedback (gaps marked), one click turns one into feedback
+- **Memory:**
+  - Every feedback round is logged.
+  - With Claude Code each letter runs in a continued conversation. Other providers get the earlier rounds in the prompt.
+  - At the push of a button the AI condenses lasting learnings, which you edit and save as memory.
+- **Finalize:**
+  - Puts the letter into your own Word template and adds the CV, both as docx and PDF.
+  - Then runs fixed checks (one page, date, recipient, all paragraphs) and optionally a final AI check.
+  - You can accept hints directly.
+- **Job search:**
+  - Portals without login, each switched on and tested on its own: jobs.ch, jobup.ch, job-room.ch and SwissDevJobs (Switzerland), LinkedIn, Arbeitnow (Germany, Europe), Himalayas, Jobicy, Remote OK and We Work Remotely (remote), Work With Indies and Remote Game Jobs (games)
+  - jobs.express: jobs that Swiss employers post only on their own careers pages and on no job board; connect a free jobs.express account once (search settings, sources), optionally limited to cantons
+  - Your own sources: the address of an RSS or Atom feed, a JSON interface or a careers page (see [job-sources.md](job-sources.md))
+  - Watched companies through their public job feeds: Personio, Greenhouse, Lever, SmartRecruiters, Ashby, Recruitee, Workable, Teamtailor; the address of the careers page is enough
+  - Search settings: fields with their search terms, places and radius, pages per search term, allowed regions for remote jobs, words that exclude a job
+  - Optionally once a day by itself while the board runs
+  - The AI rates each job with a grade (A/B/C) and a score from 1 to 10, with the jobs you applied to and the ones you marked as not interesting as examples.
+  - Results appear as cards. "Draft application" writes a first application from a posting.
+  - The same job on several portals is one card. "Still open?" checks whether the postings of a run, or of one application, are still online.
+- **Pipeline:**
+  - "Next": new mails to file, dates of the coming week, applications to follow up, letters that are final but not sent, feedback not applied yet
+  - All sent applications by phase
+  - New mails in Thunderbird that probably belong to an application (contact domain or company name), added with one click; a reply suggests the next phase
+  - A dossier per application with mails (straight from the local Thunderbird profile or as .eml), appointments, deadlines, notes and AI interview preparation
+  - An agenda with .ics export, a calendar address to subscribe to, and browser reminders for today's and tomorrow's dates
+  - The mail to send a final application with, and a follow-up mail, drafted by the AI; "Open in Thunderbird" opens it with the PDFs attached
+  - Statistics: reply and interview rates, funnel, results by grade
+- **Templates:**
+  - Generate cover letter and CV templates from your details (layout "Modern with photo" or "Classic"), or upload your own Word file.
+  - The AI writes the CV content (`lebenslauf.md`) from your profile and old CVs, and you can edit it in the editor.
+  - Every template is checked (does finalizing find all the places it fills?) and shown as a PDF preview.
+  - The chosen template is used for finalizing. Without a CV template, only the cover letter is created.
+- **Profile:**
+  - Your details as a form: name, contact, photo, signature, writing rules, file names.
+  - Upload documents or link existing folders; their text is extracted for the AI. A LinkedIn data export (zip) and JSON Resume files work too.
+  - Keep your profile and writing style in the editor, or let the AI suggest them from your documents and earlier letters. You see a diff before you accept.
+  - Optional AI guide for the setup (Profile → AI guide): a chat in which the AI asks about you, reads your documents and proposes details, profile texts, search terms and a cover letter template. Each proposal comes with a diff and changes nothing until you apply it.
+- **Without AI:** skip the AI step of the onboarding or choose "no AI" per task: "Create without AI" makes a new application with the posting and a letter frame to write yourself, the job search shows the jobs unrated (`?`), finalizing runs the fixed checks only. See the [README](../README.md#without-ai).
+- **AI providers:** Claude Code (agentic), the Anthropic API, anything OpenAI-compatible (OpenAI, OpenRouter, Mistral, Groq, Ollama, LM Studio …), Gemini, or any command. You choose one per task. Running jobs can be cancelled. Settings → AI providers shows the tokens used per month and task.
+- **MCP:** Claude Desktop, Claude Code or another MCP client can read your applications and profile and save new drafts (see [mcp.md](mcp.md)).
+- **Other:**
+  - German and English interface, 25 themes, and your own interface and editor fonts (any installed font)
+  - Command palette (`Ctrl+K`) and keyboard control everywhere. Every key can be rebound (settings, keyboard), globally or per view, in Vim notation (`gg`, `<C-k>`, `<leader>wm`). A leader key (Space by default) with groups like LazyVim (`<leader>w` windows, `<leader>u` toggles, `<leader>b` application, `<leader>a` AI) and a which-key popup that shows how a started sequence goes on; `?` shows all keys.
+  - "First steps" in the Profile tab lead from choosing an AI provider to the first job search; the next element to click pulses (see [setup.md](setup.md))
+  - A shortcut in the app menu or on the desktop that starts the board and opens the browser (`python3 install.py`, see [setup.md](setup.md))
+  - Your working state is remembered and restored the next time you open the board.
+  - The whole data folder as one ZIP for a backup (Settings → Folder); an optional check for new versions
+
+The interface is in German and English (Settings → General). Your data keeps the language you write it in: a German letter stays German, an English one stays English. New files the app creates (logs, job search results, example profile) use the interface language.

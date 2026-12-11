@@ -21,6 +21,10 @@ python3 tests/run.py         # self-tests of all modules plus an API test with a
 python3 tests/run.py --ui    # plus a browser test (needs node and chromium)
 ```
 
+To click through the onboarding as a new user (welcome screen, then "First steps" in the Profile tab), run
+`python3 tests/onboarding.py` (`--en` for English, `--keep` keeps the temporary folder). It starts a board with an
+empty temporary config and data folder on a free port and opens the browser; Ctrl+C quits and deletes everything.
+
 GitHub Actions runs the tests on every push, on Linux and Windows (`.github/workflows/test.yml`). The tests never touch your own data or settings. Every Python module also has its own self-test:
 `python3 <module>.py` prints `ok`.
 
@@ -37,7 +41,31 @@ magick -delay 260 -loop 0 /tmp/shots/{letters,new,jobsearch,next,pipeline,statis
 
 ## Where things are
 
-See the table "Structure" in the README. The server routes are the `GET` and `POST` tables at the end of
+| File | Task |
+|---|---|
+| `install.py` | Shortcut in the app menu (Linux), start menu and desktop (Windows) or on the desktop (macOS) |
+| `server.py` | HTTP server (standard library), route tables `GET`/`POST`, background jobs with cancel, security check and headers |
+| `storage.py` | Config folder, atomic writes, backups and versions, helper programs (LibreOffice, Poppler) |
+| `ai.py` | AI providers: Claude Code, Anthropic, OpenAI-compatible, Gemini, command |
+| `guide.py` | AI guide for the setup: prompt with the current state, proposals checked before the page shows them |
+| `userprofile.py`, `profile.js` | Profile from the data folder (neutral defaults, validated saving, AI suggestions for profile, style and CV), Profile tab |
+| `templates.py` | Generates cover letter and CV templates (standard library only, CV from `profile/cv.md`), checks them and renders PDF previews; stored in `profile/templates/` |
+| `documents.py` | Profile documents: upload, linked folders, text extraction for the AI (cache in `profile/.textcache/`) |
+| `finalizing.py`, `finalize.py` | Word/PDF from the template and the checks. `finalize.py` also works on the command line: `python3 finalize.py "<company>" --company-short X --repo-root <data folder>` |
+| `layout.py` | Folder, file and key names of a data folder; reads and writes the German layout of the first versions |
+| `job_history.py` | URL normalization and history of the job search (also a command line tool) |
+| `sources.py` | Sources of the job search: catalogue of portals, company feeds, generic reader for own sources (RSS/Atom, JSON, web pages) |
+| `jobsearch.py` | Job search (prefilter, run), rating, result file, "still open?" check, drafting an application |
+| `pipeline.py`, `pipeline.js` | Pipeline, dossier, interview preparation |
+| `thunderbird.py` | Mail index from the local Thunderbird profile, read only |
+| `learnings.py`, `learnings.js` | Feedback history and learnings |
+| `index.html`, `app.js`, `app.css`, `i18n.js` | Interface (CodeMirror 5, marked and DOMPurify from `vendor/`); all texts in `i18n.js` |
+| `mcp_server.py` | MCP server over stdio for Claude Desktop, Claude Code and other MCP clients |
+| `example/de`, `example/en` | Starting content of a new data folder |
+| `vendor/` | CodeMirror 5, marked, DOMPurify and the fonts, stored locally |
+| `tests/` | `run.py` (self-tests, API test with demo data and a mock AI), `ui_smoke.mjs` (browser test), `demo.py` and `screenshots.mjs` (made-up data for the screenshots), `onboarding.py` (try the first start with temporary folders) |
+
+The server routes are the `GET` and `POST` tables at the end of
 `server.py`; background jobs go through `start_job()` and the page waits for them with `waitJob()` in `app.js`.
 
 ## Pull requests
