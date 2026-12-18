@@ -4,11 +4,13 @@
 
 A local tool for job applications that runs in the browser. Write and revise cover letters with AI, finalize them as Word and PDF, search for matching jobs and rate them, and keep track of mails, appointments and interviews after you apply. You choose the AI; nothing is tied to one provider.
 
+The board is built on the belief that the best applications come from people and AI working together, not from either one alone. The AI drafts, maps your experience to the requirements, rates jobs and checks facts; you decide what is true, what sounds like you and what gets sent. That is why writing by hand is a first-class part of the board: a full editor with optional Vim keys, every action by mouse or keyboard, a diff for every AI change that you can undo, and a fact check that flags anything not backed by your profile.
+
 The board is built with AI use in mind first, but it fully supports working without AI: skip the AI step in the onboarding and you write letters yourself from a prepared letter frame, see job search results unrated, and finalize with the fixed checks. See [Without AI](#without-ai).
 
 Everything stays on your computer: the server only listens on `127.0.0.1`, and your data is plain Markdown and JSON in a folder of your own. The interface is in German and English.
 
-<p align="center"><a href="https://www.youtube.com/watch?v=VIDEO_ID"><img src="docs/video-thumbnail.png" width="820" alt="Watch the 2-minute intro on YouTube"></a></p>
+<p align="center"><a href="https://www.youtube.com/watch?v=xSBT0WeDheA"><img src="docs/video-thumbnail.png" width="820" alt="Watch the 2-minute intro on YouTube"></a></p>
 
 <p align="center"><img src="docs/demo.gif" width="820" alt="A tour: letters with requirement chips, a new application, job search results, the Next view, the pipeline with a dossier, statistics"></p>
 
