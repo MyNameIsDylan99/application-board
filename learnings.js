@@ -7,8 +7,8 @@ function roundHtml(r, withCompany) {
   return `<div class="round${r.backfilled ? " old" : ""}"><div class="rhead"><span class="when">${esc(fmtTs(r.ts))}</span>` +
     (withCompany ? `<b>${esc(r.company || "")}</b>` : "") + (r.provider ? `<small>${esc(r.provider)}</small>` : "") +
     (r.changed === false ? `<small class="warn">${t("lr_unchanged")}</small>` : "") + `</div>` +
-    `<div class="you"><span>${t("lr_you")}</span>${r.feedback ? esc(r.feedback).replace(/\n/g, "<br>") : `<i>${t(r.backfilled ? "lr_lost" : "lr_empty")}</i>`}</div>` +
-    `<div class="ai"><span>${t("lr_ai")}</span>${md(r.answer || "")}</div></div>`;
+    `<div class="you"><span>${t("lr_you")}</span><div>${r.feedback ? esc(r.feedback).replace(/\n/g, "<br>") : `<i>${t(r.backfilled ? "lr_lost" : "lr_empty")}</i>`}</div></div>` +
+    `<div class="ai"><span>${t("lr_ai")}</span><div>${md(r.answer || "")}</div></div></div>`;
 }
 
 // History of one letter (button in the feedback panel)

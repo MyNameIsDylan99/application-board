@@ -94,6 +94,10 @@ For Claude Desktop: `{"mcpServers": {"application-board": {"command": "python3",
 
 **Limits:** the job sources are public interfaces that can change at any time; LinkedIn is read through its public guest pages, which is not an official interface (you can switch it off). The mail search sees the last 12 months of each Thunderbird folder. More in [docs/limits.md](docs/limits.md).
 
+## Support
+
+Application Board is free and stays free. If it helped you with your job search and you'd like to say thanks, you can [buy me a coffee](https://buymeacoffee.com/virtualgroundplay).
+
 ## License
 
 MIT, see [LICENSE](LICENSE).

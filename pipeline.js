@@ -117,7 +117,7 @@ function renderNext() {
   const follow = pitems.filter(i => ["sent", "replied"].includes(i.phase) && !i.next && daysSince(i.last) >= STALE_DAYS);
   const groups = [
     [t("nx_mails"), pitems.filter(i => i.mails?.length).map(i => row(dp(i.path), `✉ ${i.mails.length}`, mailPhase(i) ? t("ph_" + mailPhase(i)) + "?" : t("mm_chip"), i.company, i.mails[0].subject))],
-    [t("nx_jobs"), latestRun ? [`<div class="arow" data-run="${esc(latestRun.name)}"><span class="when">${fmtDate(latestRun.name.replace("Stellensuche_", "").slice(0, 10))}</span>` +
+    [t("nx_jobs"), latestRun ? [`<div class="arow" data-run="${esc(latestRun.name)}"><span class="when">${fmtDate(latestRun.name.match(/\d{4}-\d\d-\d\d/)?.[0] || "")}</span>` +
       `<span class="type">${t("tab_jobs")}</span><b>${latestRun.jobs.filter(j => j.new).length} ${t("nx_jobs_new")}</b><span>${latestRun.jobs.length} ${t("nx_jobs_all")}</span></div>`] : []],
     [t("nx_dates"), allDates().filter(e => e.date >= today && e.date <= week).map(e => row(dp(e.path), fmtDate(e.date, e.time), t(typeKey(e.type)), e.company, e.title))],
     [t("nx_follow"), follow.map(i => row(dp(i.path), `${daysSince(i.last)} ${t("p_stale")}`, t("ph_" + i.phase), i.company, i.title,
