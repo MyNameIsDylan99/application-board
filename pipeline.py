@@ -46,6 +46,11 @@ SECTION_KEYS = {name: key for h in HEADINGS.values() for key, name in h.items() 
 EVENT_HEAD = re.compile(r"^### (\d{4}-\d{2}-\d{2})(?: (\d{2}:\d{2}))? · ([^·\n]+?)(?: · (.*))?$", re.M)
 
 
+def clean_title(s):
+    """Event title as the log stores it: no "·" (it separates the heading parts), whitespace collapsed."""
+    return " ".join(str(s or "").replace("·", "-").split())
+
+
 def path(letter):
     """Log file of a letter (Path): letter_X.md -> log_X.md, Bewerbungsschreiben_X.md -> Verlauf_X.md."""
     for (le, lo) in zip(layout.NAMES["letter"], layout.NAMES["log"]):
@@ -89,7 +94,7 @@ def render(title, d, lang="de"):
             raise ValueError(f"Invalid time: {time!r}")
         kind = TYPE_NAMES.get(lang, TYPE_NAMES["de"])[e["type"]]
         head = " ".join(filter(None, [e["date"], time])) + " · " + kind
-        event_title = " ".join(str(e.get("title", "")).replace("·", "-").split())
+        event_title = clean_title(e.get("title"))
         lines.append(f"### {head}" + (f" · {event_title}" if event_title else ""))
         text = str(e.get("text", "")).strip()
         if text:  # lines starting with # would otherwise break the structure as headings
@@ -171,7 +176,7 @@ def eml(raw, prof=None):
     sender, to = str(msg["from"] or ""), str(msg["to"] or "")
     outgoing = userprofile.own_mail(prof or {}, sender)  # own address or own name as sender
     head = f"From: {sender}\nTo: {to}" if sender or to else ""
-    return {"date": day, "time": time, "type": "mail_out" if outgoing else "mail_in", "title": str(msg["subject"] or ""),
+    return {"date": day, "time": time, "type": "mail_out" if outgoing else "mail_in", "title": clean_title(msg["subject"]),
             "text": (head + "\n\n" + text).strip()}
 
 
@@ -386,7 +391,7 @@ def new_mails(mails, company, letter_text, d, since="", prof=None, limit=10):
     for m in mails:
         if since and m["date"] < since:
             break
-        if (m["date"], m["time"], m["subject"]) in have:
+        if (m["date"], m["time"], clean_title(m["subject"])) in have:
             continue
         ds = {a.split("@")[1].lower() for a in EMAIL.findall(m["from"] + " " + m.get("to", ""))}
         if ds & domains or (word and word.search(m["search"])):
@@ -432,6 +437,8 @@ if __name__ == "__main__":  # self-test: round trip Markdown <-> data, both lang
     log = {"events": [{"date": "2026-11-11", "time": "10:00", "title": "Bewerbung", "type": "mail_out", "text": ""}]}
     hits = new_mails(box, "Nordwind Systems AG", "**Kontakt:** hr@nordwind.example", log, "2026-11-10", {"email": "me@x.ch"})
     assert [(h["subject"], h["phase"]) for h in hits] == [("Termin", "interview"), ("Bewerbung", "")], hits
+    logged = parse(render("x", {"events": [{"date": "2026-11-14", "time": "10:00", "type": "mail_in", "title": "A ·  B", "text": ""}]}))
+    assert not new_mails([mail("2026-11-14", "Anna <anna@nordwind.example>", "A ·  B", "")], "Nordwind", "", logged), logged  # stored as "A - B"
     cal = ics([("A, B AG", {"date": "2026-11-20", "time": "10:00", "type": "appointment", "title": "Gespräch"}), ("C", {"date": "2026-11-21", "time": "", "type": "deadline", "title": ""})])
     assert "DTSTART:20261120T100000\r\nDTEND:20261120T110000" in cal and "SUMMARY:Bewerbung: A\\, B AG\\, Gespräch" in cal and "DTEND;VALUE=DATE:20261122" in cal, cal
     assert mail_answer("SUBJECT: Bewerbung\n\nGuten Tag", {}) == {"subject": "Bewerbung", "body": "Guten Tag"}

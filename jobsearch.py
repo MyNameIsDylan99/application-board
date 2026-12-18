@@ -12,13 +12,14 @@ import re
 import threading
 import time
 import urllib.error
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 import hashlib
 
 import ai
 import job_history
 import layout
+import pipeline
 import sources
 import storage
 import userprofile
@@ -412,13 +413,45 @@ def earlier_ratings(root):
     return out
 
 
+def applied_letters(root):
+    """[(folder, date, normalized link)] per letter (a folder without one counts by its own date). The date is the first
+    entry of its log (the day it was sent; later changes such as archiving do not move it), else the last status change
+    from state.json, else the day the file was last changed."""
+    lay = layout.get(root)
+    state, out = lay.read_json("state", {}), []
+    day = lambda p: date.fromtimestamp(p.stat().st_mtime).isoformat()
+    for d in sorted(lay.apps.iterdir()) if lay.apps.is_dir() else []:
+        if not d.is_dir() or d.name.startswith("_"):
+            continue
+        ls = list(d.glob(f"{lay.letter}*.md"))
+        for p in ls:
+            m = re.search(r"^\*\*Link:\*\*.*?(https?://[^\s)>]+)", p.read_text("utf-8"), re.M)
+            sent = min((e["date"] for e in pipeline.read(p)["events"]), default="")
+            since = sent or (state.get(p.relative_to(root).as_posix()) or {}).get("since") or day(p)
+            out.append((d.name, since, job_history.normalize(m.group(1)) if m else ""))
+        if not ls:
+            out.append((d.name, day(d), ""))
+    return out
+
+
+def applied_to(c, letters, days, today=None):
+    """Folder of an earlier application for this job, or "". The same link always counts; the same company only when
+    the application is not older than the posting (age unknown: as old as the search allows), so a new posting of a
+    company applied to long ago is not flagged."""
+    links = {job_history.normalize(x["url"]) for x in [c, *c.get("also", [])]}
+    posted = ((today or date.today()) - timedelta(days=c.get("age") or days)).isoformat()
+    key = lambda s: f" {job_key({'company': s})[0]} "  # whole words without legal form: "sap" does not match "Sapient"
+    co = key(c["company"])
+    return next((f for f, since, link in letters if (link and link in links) or
+                 (since >= posted and len(co) > 4 and len(key(f)) > 4 and (key(f) in co or co in key(f)))), "")
+
+
 def _run(root, provider, lang="de"):
     cfg = load_config(root)
     earlier = earlier_ratings(root)
     known = job_history.known(str(root))
     hidden = {job_history.normalize(u) for u in cfg.get("hidden", [])}
-    apps = layout.get(root).apps
-    applied = {p.name for p in apps.iterdir() if p.is_dir() and not p.name.startswith("_")} if apps.is_dir() else set()
+    applied = applied_letters(root)
     prof = userprofile.load(root)
     profile = userprofile.text(root, prof, "search_profile")
     examples = choices(root, cfg)
@@ -512,7 +545,7 @@ def _run(root, provider, lang="de"):
         else:
             c.update(b)
             c["new"] = c["norm"] not in known and not any(job_history.normalize(x["url"]) in known for x in c.get("also", []))
-            c["applied"] = next((f for f in applied if _norm(f) in _norm(c["company"]) or _norm(c["company"]) in _norm(f)), "")
+            c["applied"] = applied_to(c, applied, days)
             rated.append(c)
             RUN["n"]["rated"] += 1
             log(f"{b['note']} {c['company']}, {c['title']}")
@@ -803,4 +836,15 @@ if __name__ == "__main__":  # self-test without network: parser and writer again
         assert new_letter_path(root, "Studio AG").name == lay.letter_name("Studio_AG_2")
         ch = choices(root, {"hidden": ["https://www.jobs.example/1/"]})
         assert "- Unity Dev at Studio AG\n" in ch and "not interesting" in ch and ch.count("Unity Dev at Studio AG") == 2, ch
+        (lay.apps / "Studio AG" / lay.letter_name("Old")).write_text("**Link:** [x](https://jobs.example/old)\n", "utf-8")
+        lay.write_json("state", {f"{lay.rel('apps')}/Studio AG/{lay.letter_name('Old')}": {"status": "sent", "since": "2025-01-01"},
+                                 f"{lay.rel('apps')}/Studio AG/{lay.letter_name('Studio_AG')}": {"status": "open", "since": "2025-01-01"}})
+        al, today = applied_letters(root), date(2026, 6, 1)
+        assert applied_to({"company": "Studio AG", "url": "https://jobs.example/new", "age": 10}, al, 30, today) == "", al  # applied long before the posting
+        assert applied_to({"company": "Other", "url": "https://www.jobs.example/old/", "age": 10}, al, 30, today) == "Studio AG"  # same link
+        assert applied_to({"company": "Studio", "url": "https://x", "age": 0}, [("Studio AG", "2026-05-20", "")], 30, today) == "Studio AG"
+        assert applied_to({"company": "", "url": "https://x", "age": 0}, [("Studio AG", "2026-05-20", "")], 30, today) == ""
+        assert applied_to({"company": "Sapient", "url": "https://x", "age": 0}, [("SAP", "2026-05-20", ""), ("AG", "2026-05-20", "")], 30, today) == ""
+        pipeline.write(lay.apps / "Studio AG" / lay.letter_name("Old"), "x", {"events": [{"date": "2026-05-25", "time": "", "type": "status", "title": "", "text": ""}]})
+        assert ("Studio AG", "2026-05-25", "jobs.example/old") in [(f, s, l.split("//")[-1]) for f, s, l in applied_letters(root)]  # sent date from the log, not "since"
     print("ok")

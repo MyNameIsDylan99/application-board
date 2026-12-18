@@ -183,14 +183,24 @@ async function saveDossier(quiet) {
   }
 }
 
+// a mail is in the log when an event has its date, time and subject (like pipeline.new_mails on the server);
+// titles as the log stores them (pipeline.clean_title): no "·", whitespace collapsed
+const cleanTitle = s => String(s ?? "").replaceAll("·", "-").split(/\s+/).filter(Boolean).join(" ");
+const inLog = (d, r) => d.events.some(e => e.date === r.date && e.time === r.time && cleanTitle(e.title) === cleanTitle(r.subject ?? r.title));
 const sortEvents = evs => evs.sort((a, b) => (b.date + b.time).localeCompare(a.date + a.time));  // like the server: newest first, stable
 
 function renderDossier() {
   const {item: it, d} = dossier, f = it.files || {};
+  const mails = (it.mails || []).filter(r => !inLog(d, r));  // the list can be older than the log (delete, then undo)
   const link = /^https?:\/\//.test(it.link || "") ? it.link : "";
-  const ev = d.events.map((e, i) => `<div class="ev ${e.type === "status" ? "status" : ""}"><div class="evh"><span class="when">${fmtDate(e.date, e.time)}</span>` +
-    `<span class="type t-${e.type.replace(" ", "-")}">${t(typeKey(e.type))}</span><b>${esc(e.title)}</b><button class="del" data-i="${i}" title="${t("pa_delete")}"><svg><use href="#i-close"/></svg></button></div>` +
-    (e.text ? (e.text.length > 400 ? `<details><summary>${esc(e.text.slice(0, 160))} …</summary><pre>${esc(e.text)}</pre></details>` : `<pre>${esc(e.text)}</pre>`) : "") + `</div>`).join("");
+  const ev = d.events.map((e, i) => {
+    const head = `<span class="when">${fmtDate(e.date, e.time)}</span><span class="type t-${e.type.replace(" ", "-")}">${t(typeKey(e.type))}</span>` +
+      `<b>${esc(e.title)}</b><button class="del" data-i="${i}" title="${t("pa_delete")}"><svg><use href="#i-close"/></svg></button>`;
+    // mails: only the header line, the text opens with a click on it
+    if (e.text && e.type.startsWith("mail")) return `<details class="ev"><summary class="evh">${head}</summary><pre>${esc(e.text)}</pre></details>`;
+    return `<div class="ev ${e.type === "status" ? "status" : ""}"><div class="evh">${head}</div>` +
+      (e.text ? (e.text.length > 400 ? `<details><summary>${esc(e.text.slice(0, 160))} …</summary><pre>${esc(e.text)}</pre></details>` : `<pre>${esc(e.text)}</pre>`) : "") + `</div>`;
+  }).join("");
   const sec = (key, label, extra = "") => `<section class="asec${fold(key)}" data-key="${key}" data-fold="${key}"><div class="asech"><h3>${label}</h3>${extra}<button class="edit">${dossier.edit[key] ? t("p_done") : t("pa_edit")}</button></div>` +
     (dossier.edit[key] ? `<textarea rows="14">${esc(d[key])}</textarea>` : `<div class="md">${d[key] ? md(d[key]) : `<p class="muted">${t("p_empty_" + key)}</p>`}</div>`) + `</section>`;
   $("#dossier").innerHTML =
@@ -200,8 +210,8 @@ function renderDossier() {
     (f.cl_pdf ? `<a class="btn" href="/file?path=${encodeURIComponent(f.cl_pdf)}" target="_blank" rel="noopener">${t("cl")}</a>` : "") +
     `<button id="aLetter">${t("p_open_letter")}</button><button id="aIcs">${t("p_ics")}</button>` +
     `<button id="aFollow" ${followRunning.has(dossier.path) ? "disabled" : ""}>${followRunning.has(dossier.path) ? t("fu_running") : t("fu_btn")}</button><button id="aArchive">${t("archive")}</button></div>` +
-    (it.mails?.length ? `<section class="asec${fold("mails")}" data-fold="mails"><div class="asech"><h3>${t("mm_title")}</h3><span class="muted">${it.mails.length}</span></div>` +
-      it.mails.map((r, i) => `<div class="tbrow"><span class="when">${fmtDate(r.date, r.time)}</span><div><b>${esc(r.subject || "")}</b>` +
+    (mails.length ? `<section class="asec${fold("mails")}" data-fold="mails"><div class="asech"><h3>${t("mm_title")}</h3><span class="muted">${mails.length}</span></div>` +
+      mails.map((r, i) => `<div class="tbrow"><span class="when">${fmtDate(r.date, r.time)}</span><div><b>${esc(r.subject || "")}</b>` +
         `<small>${esc(r.from)} · ${esc(r.folder)}${r.phase && r.phase !== "replied" ? " · " + t("ph_" + r.phase) : ""}</small></div><button data-mm="${i}">${t("pa_add")}</button></div>`).join("") + `</section>` : "") +
     `<section class="asec${fold("new")}" data-fold="new"><div class="asech"><h3>${t("p_new")}</h3><select id="aSource">${SOURCES.map(q => `<option value="${q}" ${q === source ? "selected" : ""}>${t("q_" + q)}</option>`).join("")}</select></div>` +
     `<div id="qTb" ${source !== "tb" ? "hidden" : ""}><div class="tbbar"><input id="tbQ" type="search" value="${esc(dossier.tb.q)}" placeholder="${t("tb_ph")}" autocomplete="off">` +
@@ -241,7 +251,8 @@ function renderDossier() {
   $("#tbQ").oninput = e => { dossier.tb.q = e.target.value; clearTimeout(tbTimer); tbTimer = setTimeout(tbSearch, 180); };
   $("#tbQ").onkeydown = e => { if (e.key === "Escape" && e.target.value) { e.preventDefault(); e.stopPropagation(); e.target.value = ""; e.target.oninput(e); } };
   $("#tbCompany").onclick = () => { $("#tbQ").value = shortCompany(dossier.item.company); $("#tbQ").oninput({target: $("#tbQ")}); $("#tbQ").focus(); };
-  for (const b of A.querySelectorAll(".ev .del")) b.onclick = async () => {
+  for (const b of A.querySelectorAll(".ev .del")) b.onclick = async ev => {
+    ev.preventDefault();  // inside a mail header (summary): delete, do not open
     const [x] = dossier.d.events.splice(+b.dataset.i, 1);
     if (await saveDossier(true)) { renderDossier(); toast(t("pa_deleted"), false, {label: t("p_undo"), fn: async () => { dossier.d.events.push(x); await saveDossier(true); renderDossier(); }}); }
   };
@@ -262,7 +273,7 @@ function renderDossier() {
       try { localStorage.setItem("rv-folded", JSON.stringify([...folded])); } catch {} };
     h.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); h.onclick(); } };
   }
-  for (const b of A.querySelectorAll("button[data-mm]")) b.onclick = () => addMail(it.mails[+b.dataset.mm].token, b);
+  for (const b of A.querySelectorAll("button[data-mm]")) b.onclick = () => addMail(mails[+b.dataset.mm].token, b);
   const prep = $("#aPrep");
   if (prep) prep.onclick = () => startPrep(dossier.path);
   renderTb();
@@ -309,7 +320,7 @@ function renderTb() {
   if (!box || !dossier) return;
   renderTbState();
   const {tb, d} = dossier;
-  const added = r => d.events.some(e => e.date === r.date && e.time === r.time && e.title === r.subject);
+  const added = r => inLog(d, r);
   box.innerHTML = (tb.state === "ok" && !tb.hits.length ? `<p class="muted">${t("tb_none")}</p>` : "") +
     tb.hits.map((r, i) => `<div class="tbrow${added(r) ? " in" : ""}"><span class="when">${fmtDate(r.date, r.time)}</span><div><b>${esc(r.subject || "")}</b><small>${esc(r.from)} · ${esc(r.folder)}</small></div>` +
       (added(r) ? `<span class="muted">${t("tb_in")}</span>` : `<button data-i="${i}">${t("pa_add")}</button>`) + `</div>`).join("");
@@ -321,9 +332,11 @@ async function addMail(token, b) {
   b.disabled = true;
   try {
     const {phase, ...m} = await postJson("/api/eml", {token});
-    dossier.d.events.push(m);
-    sortEvents(dossier.d.events);
-    if (!await saveDossier(true)) { b.disabled = false; return; }
+    if (!inLog(dossier.d, m)) {  // never twice, even from a stale list
+      dossier.d.events.push(m);
+      sortEvents(dossier.d.events);
+      if (!await saveDossier(true)) { b.disabled = false; return; }
+    }
     msg(t("p_added"));
     dossier.item.mails = (dossier.item.mails || []).filter(x => x.token !== token);
     renderDossier(); suggestPhase(dossier.path, phase);

@@ -3,6 +3,8 @@
 ## Unreleased
 
 - Job search: a job card has "Write it yourself" next to "Draft application". It creates the application without AI (the posting plus a letter frame from your profile) and opens it in the editor. Shown when an AI is set for "Draft application"; without one, "Draft application" already does this and now opens the letter too.
+- Job search: "already applied" looks at dates. The same posting link as a letter always counts; the same company only when you applied after the posting went online (unknown age: within the search's freshness window), so a new posting of a company you applied to long ago is no longer flagged. A job without a company name no longer matches every folder. Company names match as whole words without the legal form (a folder "SAP" no longer matches "Sapient", "AG" matches nothing), and the date of an application is the day it was sent (first entry of its log), so archiving it later does not move it.
+- Pipeline: a mail can no longer be added twice to the log (it reappeared under "New mails" after deleting it and clicking Undo), also when its subject contains "·" or double spaces.
 
 ## 0.8.0
 
