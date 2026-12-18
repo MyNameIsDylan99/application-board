@@ -8,6 +8,8 @@ The board is built with AI use in mind first, but it fully supports working with
 
 Everything stays on your computer: the server only listens on `127.0.0.1`, and your data is plain Markdown and JSON in a folder of your own. The interface is in German and English.
 
+<p align="center"><a href="https://www.youtube.com/watch?v=VIDEO_ID"><img src="docs/video-thumbnail.png" width="820" alt="Watch the 2-minute intro on YouTube"></a></p>
+
 <p align="center"><img src="docs/demo.gif" width="820" alt="A tour: letters with requirement chips, a new application, job search results, the Next view, the pipeline with a dossier, statistics"></p>
 
 ## Features
