@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Job search: a job card has "Write it yourself" next to "Draft application". It creates the application without AI (the posting plus a letter frame from your profile) and opens it in the editor. Shown when an AI is set for "Draft application"; without one, "Draft application" already does this and now opens the letter too.
+
 ## 0.8.0
 
 - Without AI: the board now fully supports working without an AI provider. "First steps" can skip the AI step ("Skip, work without AI"), which sets the tasks below to "no AI". New application: "Create without AI" writes the usual structure with the posting quoted and a letter frame from the profile; with no AI for the task "Draft application" this is also what "Draft application" on a job card does. Job search: with no AI for "Rate jobs", or when a rating fails, the jobs become cards marked `?` ("not rated") instead of being listed as not verifiable; result files get a section `## ?, nicht bewertet` / `## ?, not rated`. The grade filter of the job search has a `?` button (the saved filter of earlier versions is reset once).

@@ -26,7 +26,7 @@
   - Search settings: fields with their search terms, places and radius, pages per search term, allowed regions for remote jobs, words that exclude a job
   - Optionally once a day by itself while the board runs
   - The AI rates each job with a grade (A/B/C) and a score from 1 to 10, with the jobs you applied to and the ones you marked as not interesting as examples.
-  - Results appear as cards. "Draft application" writes a first application from a posting.
+  - Results appear as cards. "Draft application" writes a first application from a posting. "Write it yourself" creates it without AI, with the posting and a letter frame, and opens it in the editor.
   - The same job on several portals is one card. "Still open?" checks whether the postings of a run, or of one application, are still online.
 - **Pipeline:**
   - "Next": new mails to file, dates of the coming week, applications to follow up, letters that are final but not sent, feedback not applied yet

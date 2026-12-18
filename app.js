@@ -1150,9 +1150,10 @@ function renderCards() {
       (s.pros ? `<p><b>${t("j_pros")}</b>${esc(s.pros)}</p>` : "") + (s.gaps ? `<p><b>${t("j_gaps")}</b>${esc(s.gaps)}</p>` : "") +
       (s.hint ? `<p><b>${t("j_hint")}</b>${esc(s.hint)}</p>` : "") +
       (s.also ? `<p><b>${t("j_also")}</b>${[...s.also.matchAll(/(https?:\/\/\S+)(?: \(([^)]*)\))?/g)].map(m => `<a href="${esc(m[1])}" target="_blank" rel="noopener">${esc(m[2] || new URL(m[1]).hostname)}</a>`).join(", ")}</p>` : "") + (!s.pros && !s.gaps && s.md ? `<div class="md">${md(s.md)}</div>` : "") +
-      `<div class="btns">${/^https?:\/\//.test(s.link || "") ? `<a class="btn open" href="${esc(s.link)}" target="_blank" rel="noopener">${t("j_open")}</a>` : `<button disabled>${t("j_open")}</button>`}<button class="draft" ${dr?.state === "running" ? "disabled" : ""}>${dr?.state === "running" ? t("j_drafting") : t("j_draft")}</button><button class="hide">${isHidden ? t("j_unhide") : t("j_hide")}</button></div>` +
+      `<div class="btns">${/^https?:\/\//.test(s.link || "") ? `<a class="btn open" href="${esc(s.link)}" target="_blank" rel="noopener">${t("j_open")}</a>` : `<button disabled>${t("j_open")}</button>`}<button class="draft" ${dr?.state === "running" ? "disabled" : ""}>${dr?.state === "running" ? t("j_drafting") : t("j_draft")}</button>${S.tasks?.draft ? `<button class="plain" title="${t("j_plain_title")}" ${dr?.state === "running" ? "disabled" : ""}>${t("j_plain")}</button>` : ""}<button class="hide">${isHidden ? t("j_unhide") : t("j_hide")}</button></div>` +
       (dr?.state === "done" ? `<div class="draft">${t("j_drafted")}${esc(dr.path)}</div>` : dr?.state === "error" ? `<div class="draft err">${t("error")}${esc(dr.text)}</div>` : "");
-    c.querySelector(".draft").onclick = () => startDraft(s);
+    c.querySelector(".draft").onclick = () => startDraft(s, !S.tasks?.draft);
+    c.querySelector(".plain")?.addEventListener("click", () => startDraft(s, true));
     c.querySelector(".hide").onclick = async () => {
       const r = await postJson("/api/search/hide", {url: s.link, hidden: !isHidden}).catch(e => (msg(t("error") + e.message, true), null));
       if (r) { jdata.hidden = r.hidden; renderCards(); }
@@ -1177,15 +1178,18 @@ $("#jCheck").onclick = async () => {
 $("#jText").oninput = renderCards; $("#jSort").onchange = renderCards; $("#jOnlyNew").onchange = renderCards; $("#jShowHidden").onchange = renderCards;
 $("#jText").onkeydown = e => { if (e.key === "Escape") { e.preventDefault(); e.target.blur(); } };
 for (const b of $$(".jbar .notes button")) b.onclick = () => { jnotes.has(b.dataset.note) ? jnotes.delete(b.dataset.note) : jnotes.add(b.dataset.note); b.classList.toggle("on"); renderCards(); };
-async function startDraft(s) {
+async function startDraft(s, plain) {  // plain: no AI, the posting plus a letter frame, then the letter opens for writing
   let r;
-  try { r = await postJson("/api/search/draft", {job: {url: s.link, company: s.company, title: s.title, place: s.place, md: s.md}}); }
+  try { r = await postJson("/api/search/draft", {job: {url: s.link, company: s.company, title: s.title, place: s.place, md: s.md}, plain}); }
   catch (e) { msg(t("error") + e.message, true); return; }
   jdrafts[s.link] = {state: "running"}; renderCards();
-  const done = runningToast(`${s.company}: ${t("j_drafting")}`, "draft", r.key);
+  const done = runningToast(`${s.company}: ${t(plain ? "new_plain_running" : "j_drafting")}`, "draft", r.key);
   const j = await waitJob("draft", r.key);
   done(); jdrafts[s.link] = j; renderCards();
-  if (j.state === "done") { msg(t("j_drafted") + j.path); refresh().catch(() => {}); } else if (j.state !== "cancelled") msg(t("error") + j.text, true);
+  if (j.state === "done" && plain) {
+    msg(t("j_drafted") + j.path); await refresh(); setView("letters");
+    const i = ordered().findIndex(x => x.path === j.path); if (i >= 0) go(i);
+  } else if (j.state === "done") { msg(t("j_drafted") + j.path); refresh().catch(() => {}); } else if (j.state !== "cancelled") msg(t("error") + j.text, true);
 }
 function setPane(p) {
   for (const [id, b] of [["jresults", "bJResults"], ["jconfig", "bJConfig"], ["jrun", "bJRun"]]) { $("#" + id).hidden = id !== "j" + p; $("#" + b).classList.toggle("on", id === "j" + p); }
