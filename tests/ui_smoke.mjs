@@ -84,6 +84,12 @@ try {
   check("rebound key works, the old one is free", afterJ === 0 && await ev("sel") === 1, `${afterJ} ${await ev("sel")}`);
   await ev(`setView("settings"); showSec("keys"); renderKeySettings()`); await sleep(200);
   check("keyboard settings list the actions", await ev(`$$("#keyset .krow").length`) > 40 && await ev(`$('#keyset .krow[data-id="list.next"] .kin').value`) === "J");
+  await ev(`$('#keyset .krow[data-id="list.next"] .krec').click()`);
+  await tap("g", "KeyG", "g"); await tap("g", "KeyG", "g"); await sleep(1200);
+  const recorded = await ev(`$('#keyset .krow[data-id="list.next"] .kin').value`);
+  await ev(`$('#keyset .krow[data-id="list.prev"] .krec').click()`); await tap("Escape", "Escape");
+  check("recording a binding by pressing the keys, Esc cancels", recorded === "gg" && await ev(`$('#keyset .krow[data-id="list.prev"] .kin').value`) === "k <Up> [b H"
+    && await ev(`!recording`), `${recorded} ${await ev(`$('#keyset .krow[data-id="list.prev"] .kin').value`)}`);
   await ev(`setSetting({keys: {}}); setView("letters")`); await sleep(300);
   await ev(`ed.focus(); ed.setCursor(0, 0)`); await tap("?", "Slash", "?"); await sleep(150);
   check("? in the editor opens the key help", await ev(`$("#help").classList.contains("on") && $("#hkeys").textContent.length > 100`));

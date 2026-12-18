@@ -11,7 +11,9 @@ New letters that git does not know yet or that changed land in the column "open"
 settings.json in the config folder (see storage.config_dir), keys in secrets.json next to it.
 """
 import base64
+import hashlib
 import html
+import io
 import json
 import tempfile
 import time
@@ -1012,6 +1014,65 @@ def get_update(q, _):
     return {"enabled": True, "current": VERSION, **v, "newer": bool(v.get("latest")) and vtuple(v["latest"]) > vtuple(VERSION)}
 
 
+def github_get(url, timeout=60):
+    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": f"Application-Board/{VERSION}"}), timeout=timeout) as r:
+        return r.read()
+
+
+def unpack_over(data, dest):
+    """Release zip (all files under application-board/) over the app folder. Everything is unpacked to a temp folder
+    first, so a broken zip changes nothing; files the new version no longer has stay (unused)."""
+    with tempfile.TemporaryDirectory() as tmp, zipfile.ZipFile(io.BytesIO(data)) as z:
+        files = [i for i in z.infolist() if not i.is_dir()]
+        if not files or any(not i.filename.startswith("application-board/") or ".." in Path(i.filename).parts for i in files):
+            raise ValueError("unexpected content in the release zip")
+        z.extractall(tmp)
+        for i in files:
+            rel = Path(i.filename).relative_to("application-board")
+            target = dest / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(Path(tmp) / i.filename, target)
+            mode = (i.external_attr >> 16) & 0o777
+            if mode:
+                target.chmod(mode)  # keeps the start script executable
+
+
+def install_update(dest=DIR):
+    """Brings the app folder to the newest version: git pull --ff-only in a clone, otherwise the zip of the newest
+    release, checked against its .sha256. Data folder and settings live elsewhere and stay untouched."""
+    if (dest / ".git").exists():
+        r = subprocess.run(["git", "-C", str(dest), "pull", "--ff-only"], capture_output=True, text=True, timeout=180)
+        if r.returncode:
+            raise ValueError("git pull failed: " + (r.stderr or r.stdout).strip()[:300])
+        return
+    slug = repo_slug()
+    if not slug:
+        raise ValueError("no repository known")
+    assets = {a["name"]: a["browser_download_url"] for a in json.loads(github_get(f"https://api.github.com/repos/{slug}/releases/latest", 15)).get("assets", [])}
+    name = next((n for n in assets if n.endswith(".zip") and n + ".sha256" in assets), "")
+    if not name:
+        raise ValueError("the newest release has no zip with a checksum")
+    data, want = github_get(assets[name]), github_get(assets[name + ".sha256"], 15).decode().split()[0]
+    if hashlib.sha256(data).hexdigest() != want:
+        raise ValueError("checksum of the download does not match, nothing changed")
+    unpack_over(data, dest)
+
+
+def restart():
+    """Starts the (new) server.py in this process; the listening socket is not inherited, so the port is free again."""
+    os.execv(sys.executable, [sys.executable, str(DIR / "server.py"), *[a for a in sys.argv[1:] if a != "--open"]])
+
+
+def post_update_install(q, body):
+    if any(j.get("state") == "running" for j in JOBS.values()) or jobsearch.RUN["state"] == "running":
+        raise FileExistsError("An AI task or the job search is still running: update when it is done")
+    with LOCK:  # no write of the board runs during the update
+        install_update()
+    UPDATE["ts"] = 0
+    threading.Timer(1.0, restart).start()  # after the answer went out
+    return {"ok": True}
+
+
 def file_response(p, inline):
     ctype = mimetypes.guess_type(p.name)[0] or "application/octet-stream"
     disp = "inline" if inline and p.suffix.lower() in INLINE_TYPES else "attachment"
@@ -1321,6 +1382,7 @@ POST = {
     "/api/followup": post_followup,
     "/api/appmail": post_appmail,
     "/api/compose": post_compose,
+    "/api/update/install": post_update_install,
     "/api/finalize": post_finalize,
     "/api/apply": post_apply,
     "/api/cancel": lambda q, b: cancel_job(str(b["kind"]), str(b.get("key", ""))),

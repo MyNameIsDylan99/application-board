@@ -51,7 +51,7 @@
 - **MCP:** Claude Desktop, Claude Code or another MCP client can read your applications and profile and save new drafts (see [mcp.md](mcp.md)).
 - **Other:**
   - German and English interface, 25 themes, and your own interface and editor fonts (any installed font)
-  - Command palette (`Ctrl+K`) and keyboard control everywhere. Every key can be rebound (settings, keyboard), globally or per view, in Vim notation (`gg`, `<C-k>`, `<leader>wm`). A leader key (Space by default) with groups like LazyVim (`<leader>w` windows, `<leader>u` toggles, `<leader>b` application, `<leader>a` AI) and a which-key popup that shows how a started sequence goes on; `?` shows all keys.
+  - Command palette (`Ctrl+K`) and keyboard control everywhere. Every key can be rebound (settings, keyboard), globally or per view, by pressing the keys (Record) or typing them in Vim notation (`gg`, `<C-k>`, `<leader>wm`). A leader key (Space by default) with groups like LazyVim (`<leader>w` windows, `<leader>u` toggles, `<leader>b` application, `<leader>a` AI) and a which-key popup that shows how a started sequence goes on; `?` shows all keys.
   - "First steps" in the Profile tab lead from choosing an AI provider to the first job search; the next element to click pulses (see [setup.md](setup.md))
   - A shortcut in the app menu or on the desktop that starts the board and opens the browser (`python3 install.py`, see [setup.md](setup.md))
   - Your working state is remembered and restored the next time you open the board.

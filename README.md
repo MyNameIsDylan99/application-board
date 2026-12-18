@@ -4,9 +4,7 @@
 
 A local tool for job applications that runs in the browser. Write and revise cover letters with AI, finalize them as Word and PDF, search for matching jobs and rate them, and keep track of mails, appointments and interviews after you apply. You choose the AI; nothing is tied to one provider.
 
-The board is built on the belief that the best applications come from people and AI working together, not from either one alone. The AI drafts, maps your experience to the requirements, rates jobs and checks facts; you decide what is true, what sounds like you and what gets sent. That is why writing by hand is a first-class part of the board: a full editor with optional Vim keys, every action by mouse or keyboard, a diff for every AI change that you can undo, and a fact check that flags anything not backed by your profile.
-
-The board is built with AI use in mind first, but it fully supports working without AI: skip the AI step in the onboarding and you write letters yourself from a prepared letter frame, see job search results unrated, and finalize with the fixed checks. See [Without AI](#without-ai).
+The board is built on the belief that the best applications come from people and AI working together, not from either one alone. The AI drafts, maps your experience to the requirements, rates jobs and checks facts; you decide what is true, what sounds like you and what gets sent. That is why writing by hand is a first-class part of the board: a full editor with optional Vim keys, every action by mouse or keyboard, a diff for every AI change that you can undo, and a fact check that flags anything not backed by your profile. It also means the board works [without any AI](#without-ai) if you prefer to write everything yourself.
 
 Everything stays on your computer: the server only listens on `127.0.0.1`, and your data is plain Markdown and JSON in a folder of your own. The interface is in German and English.
 
@@ -24,7 +22,7 @@ Everything stays on your computer: the server only listens on `127.0.0.1`, and y
 - **Profile and templates:** your details, documents (CVs, certificates, LinkedIn export) and profile texts, with AI suggestions from your documents. Generate Word templates for cover letter and CV, or upload your own.
 - **Onboarding:** "First steps" lead from choosing an AI provider to the first job search; the next thing to click pulses. Optionally an AI guide sets up the rest with you in a chat, and nothing changes until you apply its proposals.
 - **AI providers:** Claude Code, the Anthropic API, anything OpenAI-compatible (OpenAI, OpenRouter, Mistral, Groq, Ollama, LM Studio …), Gemini or any command, chosen per task. Token usage per month and task.
-- **Keyboard:** command palette (`Ctrl+K`), every key rebindable in Vim notation, a leader key with a which-key popup like LazyVim. 25 themes and your own fonts.
+- **Keyboard:** command palette (`Ctrl+K`), every key rebindable by pressing it or in Vim notation, a leader key with a which-key popup like LazyVim. 25 themes and your own fonts.
 - **MCP:** Claude Desktop, Claude Code or another MCP client can read your applications and profile and save new drafts.
 
 All features in detail: [docs/features.md](docs/features.md).
@@ -70,7 +68,7 @@ Only what a task needs, and only to the service you configured:
 | An AI task runs | The letter, posting, profile texts and feedback the task needs | The provider you chose for that task (Ollama and LM Studio stay local) |
 | Job search | Search terms and places, nothing about you | The sources you switched on |
 | Drafting from a link, "Still open?" | The address of the posting | The site of the posting |
-| Update check (off by default) | A request for the newest release | api.github.com |
+| Update check (off by default) | A request for the newest release; when you agree to update, the release zip (or `git pull`) | api.github.com |
 
 Claude Code may read files in the data folder but edit only the letter it works on, with no shell and no web access. Postings, mails and AI answers are treated as untrusted (sanitized Markdown, strict Content-Security-Policy), and the page loads nothing from the internet.
 

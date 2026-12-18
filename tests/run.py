@@ -4,12 +4,17 @@
 1. the self-test of every module (each prints "ok")
 2. an API test against a real server on a free port, with a demo data folder built from example/ and a mock AI
    provider (a small script, no network, no costs)
-3. with --ui: a browser test (tests/ui_smoke.mjs, needs node and chromium)
+3. the update test: the previous release (newest git tag before HEAD) is used, then updated to this version, once as a
+   release zip and once as a git clone, by its own updater when it has one (else by this version's); its data and
+   settings must still work
+4. with --ui: a browser test (tests/ui_smoke.mjs, needs node and chromium)
 
 Nothing touches your own data or settings: data folder and config folder are temporary (--keep leaves them).
 """
+import io
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -19,6 +24,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zipfile
 from pathlib import Path
 
 APP = Path(__file__).resolve().parents[1]
@@ -118,6 +124,205 @@ def self_tests():
         r = subprocess.run([sys.executable, str(APP / f"{m}.py")], capture_output=True, text=True, cwd=APP,
                            env={**os.environ, "APPLICATION_BOARD_CONFIG": tempfile.mkdtemp()})
         check(m, r.returncode == 0 and r.stdout.strip().endswith("ok"), (r.stdout + r.stderr)[-400:])
+
+
+UPDATE_TEST = r"""
+import io, sys, tempfile, zipfile
+from pathlib import Path
+import server
+def mk(files):
+    b = io.BytesIO()
+    with zipfile.ZipFile(b, "w") as z:
+        for name, mode in files:
+            i = zipfile.ZipInfo(name); i.external_attr = mode << 16; z.writestr(i, "new " + name)
+    return b.getvalue()
+d = Path(tempfile.mkdtemp())
+(d / "server.py").write_text("old"); (d / "keep.txt").write_text("mine")
+server.unpack_over(mk([("application-board/server.py", 0o644), ("application-board/application-board", 0o755), ("application-board/docs/a.md", 0o644)]), d)
+assert (d / "server.py").read_text() == "new application-board/server.py" and (d / "docs/a.md").is_file() and (d / "keep.txt").read_text() == "mine"
+assert sys.platform == "win32" or (d / "application-board").stat().st_mode & 0o111
+for bad in (["application-board/../evil", 0o644], ["other/x", 0o644]):
+    try:
+        server.unpack_over(mk([tuple(bad)]), d); raise SystemExit("accepted " + bad[0])
+    except ValueError:
+        pass
+assert not (d.parent / "evil").exists()
+print("ok")
+"""
+
+
+def update_tests():
+    r = subprocess.run([sys.executable, "-c", UPDATE_TEST], capture_output=True, text=True, cwd=APP)
+    check("update: release zip unpacked over the app folder, bad paths refused", r.returncode == 0 and r.stdout.strip().endswith("ok"), (r.stdout + r.stderr)[-400:])
+
+
+def git(*args):
+    return subprocess.run(["git", "-C", str(APP), *args], capture_output=True, text=True, encoding="utf-8").stdout
+
+
+# Runs the board of an app folder with github_get replaced: the "newest release" is a local zip (sys.argv[2]), so the
+# old version's own updater downloads, checks and unpacks it, then restarts the server, all without network.
+OLD_UPDATER = r"""
+import hashlib, json, os, sys
+from pathlib import Path
+sys.path.insert(0, os.getcwd())
+import server
+data = Path(sys.argv[2]).read_bytes()
+files = {"zip": data, "sha": (hashlib.sha256(data).hexdigest() + "  application-board-vtest.zip\n").encode()}
+def fake(url, timeout=60):
+    if url.endswith("/releases/latest"):
+        return json.dumps({"tag_name": "vtest", "assets": [{"name": "application-board-vtest.zip", "browser_download_url": "zip"},
+                                                            {"name": "application-board-vtest.zip.sha256", "browser_download_url": "sha"}]}).encode()
+    return files[url]
+assert hasattr(server, "github_get"), "the old version downloads differently: adapt OLD_UPDATER"
+server.github_get = fake
+server.repo_slug = lambda *a: "test/application-board"
+if sys.platform == "win32":  # shortcut: no exec on Windows (the PID changes and the test could not stop it), the test restarts instead
+    server.restart = lambda: os._exit(0)
+del sys.argv[2]
+server.main()
+"""
+
+
+def upgrade_tests(tmp):
+    """The previous release, used for a while, then updated to this version, once as a release zip and once as a git
+    clone: its data and settings must still work and the new version must run. When the previous release has an
+    updater, its own updater does the update (through /api/update/install, restart included); before that (v0.8.0)
+    this version's code stands in."""
+    print("Update from the previous release")
+    tag = (git("tag", "--list", "v*", "--sort=-v:refname", "--no-contains", "HEAD").split() or [""])[0]
+    if not tag:  # CI checks out with all tags (fetch-depth: 0), so there this is a failure, not a skip
+        check("previous release found (git tags)", not os.environ.get("CI"), "no tag: fetch the tags")
+        print("  skip (no git tags)")
+        return
+    tracked = [f for f in git("ls-files", "-z").split("\0") if f and (APP / f).is_file()]  # this version, uncommitted changes included
+    zbuf = io.BytesIO()
+    with zipfile.ZipFile(zbuf, "w") as z:
+        for f in tracked:
+            info = zipfile.ZipInfo("application-board/" + f)
+            info.external_attr = ((APP / f).stat().st_mode & 0o777) << 16
+            z.writestr(info, (APP / f).read_bytes())
+    for mode in ("zip", "git"):
+        upgrade_one(tmp / f"upgrade-{mode}", tag, mode, zbuf.getvalue(), tracked)
+
+
+def upgrade_one(tmp, tag, mode, release_zip, tracked):
+    tmp.mkdir()
+    app = tmp / "application-board"
+    old = zipfile.ZipFile(io.BytesIO(subprocess.run(["git", "-C", str(APP), "archive", "--format=zip", tag], capture_output=True).stdout))
+    if mode == "zip":
+        old.extractall(app)
+    else:  # a clone of an "origin" whose next commit is this version, so git pull --ff-only brings it
+        g = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "core.autocrlf=false"]
+        origin = tmp / "origin"
+        old.extractall(origin)
+        subprocess.run(g + ["init", "-q", str(origin)], check=True)
+        subprocess.run(g + ["-C", str(origin), "add", "-A"], check=True)
+        subprocess.run(g + ["-C", str(origin), "commit", "-qm", tag], check=True)
+        subprocess.run(g + ["clone", "-q", str(origin), str(app)], check=True)
+        subprocess.run(g + ["-C", str(origin), "rm", "-rq", "."], check=True)
+        for f in tracked:
+            (origin / f).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(APP / f, origin / f)
+        subprocess.run(g + ["-C", str(origin), "add", "-A"], check=True)
+        subprocess.run(g + ["-C", str(origin), "commit", "-qm", "new"], check=True)
+    (tmp / "release.zip").write_bytes(release_zip)
+    data = demo_folder(tmp)
+    cfg = tmp / "config"
+    cfg.mkdir()
+    (cfg / "settings.json").write_text(json.dumps({"root": str(data), "lang": "de"}), "utf-8")
+    env = {**os.environ, "APPLICATION_BOARD_CONFIG": str(cfg), "HOME": str(tmp / "home")}
+    de = "applications/Muster AG/letter_Muster.md"
+    version = re.search(r'^VERSION = "(.+)"', (APP / "server.py").read_text("utf-8"), re.M).group(1)
+    has_updater = "def install_update" in (app / "server.py").read_text("utf-8")
+    name = f"{mode}, {tag}'s own updater" if has_updater else f"{mode}, this version's updater ({tag} has none)"
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    a = Api(port)
+
+    def start(cmd, log):
+        proc = subprocess.Popen(cmd, cwd=app, env=env, stdout=open(tmp / log, "a"), stderr=subprocess.STDOUT)
+        wait_up()
+        return proc
+
+    def wait_up(want=None):
+        for _ in range(120):
+            try:
+                st = a.call("/api/settings")
+                if want is None or st.get("version") == want:
+                    return st
+            except (OSError, ValueError):
+                pass
+            time.sleep(0.25)
+        return {}
+
+    def stop(proc):
+        proc.terminate()
+        try:
+            proc.wait(5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+
+    cmd = [sys.executable, "-c", OLD_UPDATER, str(port), str(tmp / "release.zip")] if has_updater else [sys.executable, str(app / "server.py"), str(port)]
+    proc = start(cmd, "old.log")
+    try:  # use the old version: send a letter, log a mail, change settings
+        a.call("/api/letter", {"path": de, "feedback": "kürzer"})
+        a.call("/api/letter", {"path": de, "status": "sent"})
+        a.call("/api/letter", {"path": de, "phase": "replied"})
+        log = a.call("/api/log?path=" + urllib.parse.quote(de))
+        log["events"].append({"date": "2026-01-05", "time": "09:30", "type": "mail_in", "title": "Einladung", "text": "From: a@muster.example\n\nHallo"})
+        a.call("/api/log", {"path": de, "mtime": log["mtime"], "events": log["events"], "preparation": "Fragen", "notes": ""})
+        a.call("/api/settings", {"theme": "dark"})
+        before = {i["path"]: i for i in a.call("/api/letters")}
+        check(f"{name}: old version used (letter sent, mail logged)", before.get(de, {}).get("status") == "sent", before.get(de))
+        if has_updater:  # the real flow: the old server installs and restarts itself into the new version
+            r = a.call("/api/update/install", {})
+            if sys.platform == "win32":
+                proc.wait(15)
+                proc = start([sys.executable, str(app / "server.py"), str(port)], "new.log")
+            ok = "_status" not in r and wait_up(version).get("version") == version
+            check(f"{name}: installed and restarted into {version}", ok, (r, (tmp / "old.log").read_text("utf-8", "replace")[-600:]))
+            if not ok:
+                stop(proc)
+                return
+    finally:
+        if not has_updater:
+            stop(proc)
+    try:
+        if not has_updater:
+            if mode == "zip":
+                code = "import sys; from pathlib import Path; import server; server.unpack_over(sys.stdin.buffer.read(), Path(sys.argv[1]))"
+            else:
+                code = "import sys; from pathlib import Path; import server; server.install_update(Path(sys.argv[1]))"
+            r = subprocess.run([sys.executable, "-c", code, str(app)], input=release_zip, capture_output=True, cwd=APP)
+            check(f"{name}: installed", r.returncode == 0, r.stderr[-400:])
+            proc = start([sys.executable, str(app / "server.py"), str(port)], "new.log")
+        letters = {i["path"]: i for i in a.call("/api/letters")}
+        check(f"{name}: letters, status and feedback kept", letters.get(de, {}).get("status") == "sent"
+              and letters[de].get("feedback") == "kürzer" and len(letters) == len(before), letters.get(de))
+        pipe = {i["path"]: i for i in a.call("/api/pipeline")}
+        log = a.call("/api/log?path=" + urllib.parse.quote(de))
+        check(f"{name}: pipeline phase and logged mail kept", pipe.get(de, {}).get("phase") == "replied"
+              and any(e["title"] == "Einladung" for e in log.get("events", [])) and log.get("preparation") == "Fragen", (pipe.get(de), log))
+        st = a.call("/api/settings")
+        check(f"{name}: settings kept, new version running", st.get("theme") == "dark" and Path(st.get("root", "")) == data
+              and st.get("version") == version, st)
+        urls = ["/", "/api/setup", "/api/search/runs", "/api/search/config", "/api/update"] + ["/" + f for f in git("ls-files", "*.js", "*.css").split() if "/" not in f]
+        bad = [u for u in urls if a.call(u, raw=True)[0] != 200]
+        check(f"{name}: pages and endpoints answer", not bad, bad)
+        res = a.call("/api/letter", {"path": de, "phase": "interview"})
+        check(f"{name}: changes still saved", "_status" not in res and [i["phase"] for i in a.call("/api/pipeline") if i["path"] == de] == ["interview"], res)
+        if mode == "git":
+            check(f"{name}: clone at the new commit", git_in(app, "log", "-1", "--format=%s").strip() == "new", git_in(app, "status"))
+    finally:
+        stop(proc)
+    logs = "".join((tmp / f).read_text("utf-8", "replace") for f in ("old.log", "new.log") if (tmp / f).exists())
+    check(f"{name}: no errors in the server log", "Traceback" not in logs, logs[-600:])
+
+
+def git_in(d, *args):
+    return subprocess.run(["git", "-C", str(d), *args], capture_output=True, text=True, encoding="utf-8").stdout
 
 
 def demo_folder(tmp):
@@ -503,8 +708,10 @@ def ui_tests(port, env):
 if __name__ == "__main__":
     tmp = Path(tempfile.mkdtemp(prefix="application-board-test-"))
     self_tests()
+    update_tests()
     port, data, cfg, env = api_tests(tmp)
     legacy_tests(tmp)
+    upgrade_tests(tmp)
     if "--ui" in sys.argv:
         ui_tests(port, env)
     if "--keep" in sys.argv:

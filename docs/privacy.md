@@ -20,6 +20,6 @@ The server only listens on `127.0.0.1`. Data goes out only in these cases, and o
 | Connecting jobs.express | The sign-in happens in your browser on jobs.express; the board keeps only the token it gets back (in `secrets.json`) | jobs.express |
 | Drafting from a link | The address of the posting | The site of the posting |
 | "Still open?" in the job search | A request for each posting of the run | The sites of the postings (the portals through their public APIs) |
-| Update check (off until you switch it on) | A request for the newest release, with no data of yours | api.github.com |
+| Update check (off until you switch it on) | A request for the newest release, with no data of yours; when you agree to update, the download of the release zip (or `git pull`) | api.github.com |
 
 Never sent: API keys (they stay in `secrets.json` and never reach the browser), your Thunderbird mails (read locally, only a mail you add to a log can later be part of a prompt), the usage log (numbers only, kept in the config folder).

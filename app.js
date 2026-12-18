@@ -830,8 +830,26 @@ $("#sUpdate").onchange = async e => { if (await setSetting({update_check: e.targ
 async function checkUpdate(tell) {
   const u = await api("/api/update").catch(() => null);
   if (!u?.enabled) return;
-  if (u.newer) toast(`${t("upd_new")} ${u.latest} (${t("s_version")} ${u.current})`, false, {label: t("upd_open"), fn: () => window.open(u.url, "_blank", "noopener")});
-  else if (tell) msg(u.error ? t("error") + u.error : `${t("upd_current")} ${u.current}`, !!u.error);
+  if (!u.newer) { if (tell) msg(u.error ? t("error") + u.error : `${t("upd_current")} ${u.current}`, !!u.error); return; }
+  // asked once per version; after "no" the toast keeps an Update button
+  let asked = ""; try { asked = localStorage.getItem("rv-update-asked") || ""; } catch {}
+  if (tell || asked !== u.latest) {
+    try { localStorage.setItem("rv-update-asked", u.latest); } catch {}
+    if (confirm(t("upd_ask").replace("{latest}", u.latest).replace("{current}", u.current))) return installUpdate();
+  }
+  toast(`${t("upd_new")} ${u.latest} (${t("s_version")} ${u.current})`, false, {label: t("upd_install"), fn: installUpdate});
+}
+// The server installs (git pull or the release zip) and restarts itself; the page waits for it and reloads
+async function installUpdate() {
+  msg(t("upd_running"));
+  try { await postJson("/api/update/install", {}); } catch (e) { msg(t("error") + e.message, true); return; }
+  msg(t("upd_restart"));
+  await new Promise(r => setTimeout(r, 2000));
+  for (let i = 0; i < 60; i++) {
+    if (await fetch("/api/update").then(r => r.ok, () => false)) { try { sessionStorage.setItem("rv-updated", "1"); } catch {} location.reload(); return; }
+    await new Promise(r => setTimeout(r, 1000));
+  }
+  msg(t("error") + "restart", true);
 }
 $("#sAccent").oninput = e => setSetting({accent: e.target.value});
 // font fields: the arrow always lists every font, typing completes the best match inline (the rest stays selected)
@@ -1574,6 +1592,7 @@ async function restoreSession() {
   await refresh();
   await restoreSession();  // view, letter, cursor, filters and dossier from last time
   if (S.update_check) setTimeout(() => checkUpdate(false), 3000);
+  try { if (sessionStorage.getItem("rv-updated")) { sessionStorage.removeItem("rv-updated"); api("/api/update").then(u => msg(`${t("upd_done")} ${u.current}`)).catch(() => {}); } } catch {}
   let first = false;
   try { first = localStorage.getItem("rv-first-start") === "1"; localStorage.removeItem("rv-first-start"); } catch {}
   if (first) { setView("profile"); profileSection("details"); msg(t("su_welcome")); } else msg(t("hint"));

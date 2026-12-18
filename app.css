@@ -58,6 +58,7 @@ html.rail-open #rail{width:208px}
 .railbtn span{display:none;flex:1;text-align:left;white-space:nowrap;font-weight:500;font-size:13px}
 .railbtn kbd{display:none}
 html.rail-open .railbtn span,html.rail-open .railbtn kbd{display:inline}
+a.railbtn{display:flex;align-items:center;text-decoration:none}
 .railbtn:hover{background:var(--panel2);color:var(--fg)}
 .railbtn.on{background:var(--sel);color:var(--accent)}
 #railToggle svg{transition:transform .2s}
@@ -797,6 +798,7 @@ pre.diffbox div{padding:0 10px}pre.diffbox .del{background:var(--del)}pre.diffbo
 .hkeys{display:contents}
 #keyset .krow label{min-width:220px}
 #keyset .kin{flex:1;min-width:160px;font-family:var(--mono)}
+#keyset .krec.on{border-color:var(--accent);color:var(--accent)}
 #keyset .warn{color:var(--warn);font-size:12px}
 #keyset textarea{width:100%;font-family:var(--mono)}
 .fontpick{position:relative;display:inline-flex}

@@ -9,7 +9,7 @@
 
 Object.assign(I18N.de, {
   k_title: "Tastatur", k_hint: "Jede Aktion lässt sich umbelegen. Mehrere Tasten mit Leerzeichen trennen. Schreibweise wie in Vim: G, gg, <C-k> (Ctrl), <A-h> (Alt), <D-k> (Cmd), <S-Tab>, <CR> (Enter), <Esc>, <Space>, <Up>, <leader>. Leer heisst: keine Taste.",
-  k_leader: "Leader-Taste", k_space: "Leertaste", k_save: "Speichern", k_reset: "Standard", k_reset_all: "Alle auf Standard", k_saved: "Tastatur gespeichert",
+  k_record: "Aufnehmen", k_recording: "Tasten drücken …", k_record_hint: "Klicken, dann die Tasten drücken (auch eine Folge wie gg). Nach einer Sekunde Pause steht sie im Feld; Esc oder ein zweiter Klick bricht ab. Danach Speichern.", k_leader: "Leader-Taste", k_space: "Leertaste", k_save: "Speichern", k_reset: "Standard", k_reset_all: "Alle auf Standard", k_saved: "Tastatur gespeichert",
   k_json: "Als JSON bearbeiten (nur die Abweichungen vom Standard)", k_json_apply: "JSON übernehmen", k_conflict: "Gleiche Taste wie", k_bad: "Unbekannte Taste",
   k_vim_note: "Ohne Vim-Modus gelten nur Tasten mit Ctrl, Alt oder Cmd, Sondertasten (Pfeile, Enter, Esc) und ?.",
   k_ex: "Vim-Befehle im Editor", kc_global: "Überall", kc_list: "Bewerbungen (Liste)", kc_editor: "Editor (Vim, Normalmodus)", kc_jobs: "Stellensuche",
@@ -28,7 +28,7 @@ Object.assign(I18N.de, {
 });
 Object.assign(I18N.en, {
   k_title: "Keyboard", k_hint: "Every action can be rebound. Separate several keys with spaces. Vim notation: G, gg, <C-k> (Ctrl), <A-h> (Alt), <D-k> (Cmd), <S-Tab>, <CR> (Enter), <Esc>, <Space>, <Up>, <leader>. Empty means: no key.",
-  k_leader: "Leader key", k_space: "Space", k_save: "Save", k_reset: "Default", k_reset_all: "All to default", k_saved: "Keyboard saved",
+  k_record: "Record", k_recording: "Press keys …", k_record_hint: "Click, then press the keys (also a sequence like gg). After a one second pause it is in the field; Esc or a second click cancels. Then Save.", k_leader: "Leader key", k_space: "Space", k_save: "Save", k_reset: "Default", k_reset_all: "All to default", k_saved: "Keyboard saved",
   k_json: "Edit as JSON (only the differences from the default)", k_json_apply: "Apply JSON", k_conflict: "Same key as", k_bad: "Unknown key",
   k_vim_note: "Without Vim mode only keys with Ctrl, Alt or Cmd, special keys (arrows, Enter, Esc) and ? work.",
   k_ex: "Vim commands in the editor", kc_global: "Everywhere", kc_list: "Applications (list)", kc_editor: "Editor (Vim, normal mode)", kc_jobs: "Job search",
@@ -298,19 +298,24 @@ function renderKeySettings() {
   const el = $("#keyset");
   if (!el) return;
   const clash = conflicts();
+  stopRecording(false);
   el.innerHTML = `<div class="hint">${esc(t("k_hint"))}</div><div class="hint">${esc(t("k_vim_note"))}</div>
     <div class="row"><label>${t("k_leader")}</label><select id="kLeader">${[["<Space>", t("k_space")], ["\\", "\\"], [",", ","], [";", ";"]].map(([v, n]) =>
       `<option value="${esc(v)}" ${leaderTok() === v ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></div>` +
     KEY_CONTEXTS.map(c => `<h3 class="grp">${esc(t("kc_" + c))}</h3>` + ACTIONS.filter(a => a.ctx === c).map(a => {
       const val = keysOf(a).join(" "), bad = keysOf(a).filter(k => !parseSeq(k)), cl = clash[a.id];
       return `<div class="row krow" data-id="${a.id}"><label>${esc(t(a.desc))}</label><input class="kin" value="${esc(val)}" spellcheck="false" aria-label="${esc(t(a.desc))}">` +
+        `<button type="button" class="krec" title="${esc(t("k_record_hint"))}">${t("k_record")}</button>` +
         `<button type="button" class="kdef" ${val === a.keys.join(" ") ? "disabled" : ""}>${t("k_reset")}</button>` +
         (bad.length ? `<span class="err">${t("k_bad")}: ${esc(bad.join(" "))}</span>` : cl ? `<span class="warn">${t("k_conflict")}: ${esc([...cl].join(", "))}</span>` : "") + `</div>`;
     }).join("")).join("") +
     `<div class="row"><button type="button" class="primary" id="kSave">${t("k_save")}</button><button type="button" id="kResetAll">${t("k_reset_all")}</button><span id="kmsg" class="hint"></span></div>
     <details><summary>${t("k_json")}</summary><textarea id="kJson" rows="8" spellcheck="false">${esc(JSON.stringify(overrides(), null, 2))}</textarea>
     <div class="row"><button type="button" id="kJsonApply">${t("k_json_apply")}</button></div></details>`;
-  for (const r of el.querySelectorAll(".krow")) r.querySelector(".kdef").onclick = () => { r.querySelector(".kin").value = ACTION[r.dataset.id].keys.join(" "); };
+  for (const r of el.querySelectorAll(".krow")) {
+    r.querySelector(".kdef").onclick = () => { r.querySelector(".kin").value = ACTION[r.dataset.id].keys.join(" "); };
+    r.querySelector(".krec").onclick = e => recording?.btn === e.currentTarget ? stopRecording(false) : startRecording(r.querySelector(".kin"), e.currentTarget);
+  }
   $("#kSave").onclick = () => storeKeys(collectKeys(), $("#kLeader").value);
   $("#kResetAll").onclick = () => storeKeys({}, "<Space>");
   $("#kJsonApply").onclick = () => {
@@ -318,6 +323,38 @@ function renderKeySettings() {
     catch (err) { $("#kmsg").textContent = t("error") + err.message; }
   };
 }
+// ---------- Recording a binding by pressing the keys ----------
+// While recording, every keydown is caught before the shortcuts (window, capture phase) and written in the notation
+// above; a pause of one second ends the sequence. Esc before the first key, or a second click, cancels.
+let recording = null;  // {input, btn, old, toks, timer}
+function startRecording(input, btn) {
+  stopRecording(false);
+  recording = {input, btn, old: input.value, toks: [], timer: null};
+  btn.textContent = t("k_recording"); btn.classList.add("on"); input.value = "";
+}
+function stopRecording(keep) {
+  const r = recording;
+  if (!r) return;
+  recording = null; clearTimeout(r.timer);
+  r.btn.textContent = t("k_record"); r.btn.classList.remove("on");
+  if (!keep || !r.toks.length) r.input.value = r.old;
+}
+// one pressed key as it is written in a binding: the leader as <leader>, "<" as <lt> so the parser does not read a tag
+const recTok = (tok, first) => first && tok === leaderTok() ? "<leader>" : tok === "<" ? "<lt>" : tok;
+window.addEventListener("keydown", e => {
+  if (!recording) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  const tok = eventTok(e);
+  if (!tok) return;  // a lone Shift, Ctrl, ...: wait for the key
+  if (tok === "<Esc>" && !recording.toks.length) return stopRecording(false);
+  recording.toks.push(recTok(tok, !recording.toks.length));
+  recording.input.value = recording.toks.join("");
+  clearTimeout(recording.timer);
+  recording.timer = setTimeout(() => stopRecording(true), 1000);
+}, true);
+// a click elsewhere ends the recording, so the keys never stay caught
+window.addEventListener("mousedown", e => recording && !recording.btn.contains(e.target) && stopRecording(true), true);
+
 function overrides() {
   const o = {};
   for (const a of ACTIONS) if (S.keys && Array.isArray(S.keys[a.id]) && S.keys[a.id].join(" ") !== a.keys.join(" ")) o[a.id] = S.keys[a.id];
