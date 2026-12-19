@@ -213,7 +213,7 @@ function renderDossier() {
     (mails.length ? `<section class="asec${fold("mails")}" data-fold="mails"><div class="asech"><h3>${t("mm_title")}</h3><span class="muted">${mails.length}</span></div>` +
       mails.map((r, i) => `<div class="tbrow"><span class="when">${fmtDate(r.date, r.time)}</span><div><b>${esc(r.subject || "")}</b>` +
         `<small>${esc(r.from)} · ${esc(r.folder)}${r.phase && r.phase !== "replied" ? " · " + t("ph_" + r.phase) : ""}</small></div><button data-mm="${i}">${t("pa_add")}</button></div>`).join("") + `</section>` : "") +
-    `<section class="asec${fold("new")}" data-fold="new"><div class="asech"><h3>${t("p_new")}</h3><select id="aSource">${SOURCES.map(q => `<option value="${q}" ${q === source ? "selected" : ""}>${t("q_" + q)}</option>`).join("")}</select></div>` +
+    `<section class="asec${fold("new")}" data-fold="new"><div class="asech"><h3>${t("p_new")}</h3><div class="seg pick mini" id="aSource" role="group">${SOURCES.map(q => `<button type="button" data-v="${q}" class="${q === source ? "on" : ""}" aria-pressed="${q === source}">${t("q_" + q)}</button>`).join("")}</div></div>` +
     `<div id="qTb" ${source !== "tb" ? "hidden" : ""}><div class="tbbar"><input id="tbQ" type="search" value="${esc(dossier.tb.q)}" placeholder="${t("tb_ph")}" autocomplete="off">` +
     `<button id="tbCompany" type="button" title="${t("tb_company")}">${esc(shortCompany(it.company))}</button></div><div class="muted tbstate" id="tbState"></div><div id="tbList"></div></div>` +
     `<label id="qEml" class="dropzone" ${source !== "eml" ? "hidden" : ""}>${t("q_eml_drop")}<input type="file" accept=".eml,message/rfc822" hidden></label>` +
@@ -247,7 +247,7 @@ function renderDossier() {
     if (await saveDossier(true)) { msg(t("p_added")); renderDossier(); }
   };
   A.querySelector("#qEml input[type=file]").onchange = e => { const f = e.target.files[0]; if (f) importEml(f); e.target.value = ""; };
-  $("#aSource").onchange = e => setSource(e.target.value);
+  $("#aSource").onchange = () => setSource(segVal($("#aSource")));
   $("#tbQ").oninput = e => { dossier.tb.q = e.target.value; clearTimeout(tbTimer); tbTimer = setTimeout(tbSearch, 180); };
   $("#tbQ").onkeydown = e => { if (e.key === "Escape" && e.target.value) { e.preventDefault(); e.stopPropagation(); e.target.value = ""; e.target.oninput(e); } };
   $("#tbCompany").onclick = () => { $("#tbQ").value = shortCompany(dossier.item.company); $("#tbQ").oninput({target: $("#tbQ")}); $("#tbQ").focus(); };
@@ -291,7 +291,7 @@ function setSource(q) {
   source = q;
   try { localStorage.setItem("rv-source", q); } catch {}
   if (!dossier) return;
-  $("#aSource").value = q; $("#qTb").hidden = q !== "tb"; $("#qEml").hidden = q !== "eml"; $("#aForm").hidden = q !== "manual";
+  setSeg($("#aSource"), q); $("#qTb").hidden = q !== "tb"; $("#qEml").hidden = q !== "eml"; $("#aForm").hidden = q !== "manual";
   if (q === "tb") $("#tbQ").focus();
 }
 

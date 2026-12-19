@@ -778,7 +778,7 @@ function applySettings() {
     if (cm === prEd) continue;  // keeps its own keys (Ctrl+S)
     cm.setOption("extraKeys", S.vim ? {} : {Esc: focusList});
   }
-  $("#sTheme").value = S.theme; $("#sLang").value = S.lang; $("#sVim").checked = !!S.vim; $("#sSpell").checked = S.spellcheck !== false; $("#sUpdate").checked = !!S.update_check;
+  $("#sTheme").value = S.theme; setSeg($("#sLang"), S.lang); $("#sVim").checked = !!S.vim; $("#sSpell").checked = S.spellcheck !== false; $("#sUpdate").checked = !!S.update_check;
   for (const cm of [ed, fb]) cm.setOption("spellcheck", S.spellcheck !== false);
   const missing = Object.entries(S.tools || {}).filter(([, ok]) => !ok).map(([k]) => ({soffice: "LibreOffice", pdftotext: "Poppler"}[k] || k));
   $("#sInfo").textContent = `${t("s_version")} ${S.version || "?"} · ${t("s_config")} ${S.config_dir || "?"} · ` + (missing.length ? `${t("s_missing")}: ${missing.join(", ")}` : t("s_all_tools"));
@@ -822,7 +822,7 @@ function fillThemes() {
   $("#sTheme").value = S.theme;
 }
 $("#sTheme").onchange = e => setSetting({theme: e.target.value});
-$("#sLang").onchange = e => setSetting({lang: e.target.value});
+$("#sLang").onchange = () => setSetting({lang: segVal($("#sLang"))});
 $("#sVim").onchange = e => setSetting({vim: e.target.checked});
 $("#sSpell").onchange = e => setSetting({spellcheck: e.target.checked});
 $("#sUpdate").onchange = async e => { if (await setSetting({update_check: e.target.checked}) && e.target.checked) checkUpdate(true); };
@@ -1220,33 +1220,79 @@ $("#bJResults").onclick = () => setPane("results"); $("#bJConfig").onclick = () 
 // ---------- Job search: settings ----------
 const lines = v => v.split("\n").map(x => x.trim()).filter(Boolean);
 async function loadConfig() { [jcfg, jsrc] = await Promise.all([api("/api/search/config"), api("/api/search/sources")]); renderConfig(); loadRefs(); }
+// Tag fields (div.tags with one input): Enter or Tab adds what was typed, a pasted list becomes several tags,
+// Backspace in the empty input takes the last tag back for editing, × removes one.
+function tagVals(box) { return [...box.querySelectorAll(".tag > span")].map(x => x.textContent); }
+function addTag(box, text) {
+  const v = text.trim(), have = tagVals(box).map(x => x.toLowerCase());
+  if (!v || have.includes(v.toLowerCase())) return;
+  const g = document.createElement("span"); g.className = "tag";
+  g.innerHTML = `<span>${esc(v)}</span><button type="button" class="x" aria-label="${esc(t("j_remove"))}: ${esc(v)}">×</button>`;
+  box.insertBefore(g, box.querySelector("input"));
+}
+function setTags(box, vals) { box.querySelectorAll(".tag").forEach(x => x.remove()); (vals || []).forEach(v => addTag(box, v)); }
+function getTags(box) { const i = box.querySelector("input"); addTag(box, i.value); i.value = ""; return tagVals(box); }  // a typed, not yet added value counts
+function tagKey(e) {
+  const i = e.target, box = i.closest?.(".tags"); if (!box || i.tagName !== "INPUT") return;
+  if ((e.key === "Enter" || (e.key === "Tab" && !e.shiftKey)) && i.value.trim()) { e.preventDefault(); addTag(box, i.value); i.value = ""; }
+  else if (e.key === "Backspace" && !i.value && box.querySelector(".tag")) { e.preventDefault(); const g = [...box.querySelectorAll(".tag")].pop(); i.value = g.firstChild.textContent; g.remove(); }
+}
+const jc = document;  // tag fields, sliders and button groups work the same everywhere
+jc.addEventListener("keydown", tagKey);
+jc.addEventListener("paste", e => {
+  const box = e.target.closest?.(".tags"), text = e.clipboardData?.getData("text") || ""; if (!box || !/[\n;]/.test(text)) return;
+  e.preventDefault(); text.split(/[\n;]/).forEach(v => addTag(box, v));
+});
+jc.addEventListener("focusout", e => { const box = e.target.closest?.(".tags"); if (box && e.target.tagName === "INPUT") { addTag(box, e.target.value); e.target.value = ""; } });
+jc.addEventListener("click", e => {
+  const x = e.target.closest(".tags .x"); if (x) { const box = x.closest(".tags"); x.parentElement.remove(); box.querySelector("input").focus(); return; }
+  const box = e.target.closest(".tags"); if (box && e.target === box) box.querySelector("input").focus();
+  const b = e.target.closest(".seg.pick button"); if (b) { setSeg(b.parentElement, b.dataset.v); b.parentElement.dispatchEvent(new Event("change", {bubbles: true})); }
+});
+// Sliders (div.slide): the range and the number next to it show the same value; the number also takes values beyond the slider.
+function syncSlide(sl, from) {
+  const [r, r2] = sl.querySelectorAll("input[type=range]"), [n, n2] = sl.querySelectorAll("input[type=number]");
+  if (from?.type === "range") { n.value = r.value; if (r2) n2.value = r2.value; } else { r.value = n.value; if (r2) r2.value = n2.value; }
+  if (r2 && from?.type === "range" && +r.value > +r2.value) from === r2 ? (r.value = n.value = r2.value) : (r2.value = n2.value = r.value);  // the handles do not cross
+  const pct = x => (x.value - x.min) / (x.max - x.min);
+  sl.style.setProperty("--a", r2 ? pct(r) : 0); sl.style.setProperty("--b", pct(r2 || r));
+  const name = sl.closest(".field").querySelector("label").textContent;
+  r.ariaLabel = r2 ? `${name} ${t("j_target_min")}` : name; r.ariaValueText = n.value; if (r2) { r2.ariaLabel = `${name} ${t("j_target_max")}`; r2.ariaValueText = n2.value; }
+}
+jc.addEventListener("input", e => { const sl = e.target.closest(".slide"); if (sl) syncSlide(sl, e.target); });
+function setSeg(seg, v) { for (const b of seg.children) { b.classList.toggle("on", b.dataset.v === String(v)); b.ariaPressed = b.dataset.v === String(v); } }
+function segVal(seg) { return seg.querySelector(".on")?.dataset.v ?? ""; }
+$("#jAutoHour").innerHTML = Array.from({length: 24}, (_, h) => `<option value="${h}">${String(h).padStart(2, "0")}:00</option>`).join("");
 function renderConfig() {  // the keys of jcfg (fields, places, radius_km, ...) are those of search.json
   const c = jcfg; if (!c) return;
   const f = $("#jfields"); f.innerHTML = "";
   c.fields.forEach((fe, i) => {
     const d = document.createElement("div"); d.className = "jfield";
-    d.innerHTML = `<input type="checkbox" class="on" ${fe.on ? "checked" : ""} title="${t("j_field_on")}"><input class="name" value="${esc(fe.name)}" placeholder="${t("j_field_name")}"><textarea class="terms" placeholder="${t("j_terms")}">${esc(fe.terms.join("\n"))}</textarea><button type="button" class="rm">${t("j_remove")}</button>`;
-    d.querySelector(".rm").onclick = () => { c.fields.splice(i, 1); renderConfig(); };
+    d.innerHTML = `<input type="checkbox" role="switch" class="switch on" ${fe.on ? "checked" : ""} aria-label="${esc(t("j_field_on"))}"><input class="name" value="${esc(fe.name)}" placeholder="${t("j_field_name")}" aria-label="${esc(t("j_field_name"))}"><div class="tags terms"><input placeholder="${esc(t("j_terms"))}" aria-label="${esc(t("j_terms"))}"></div><button type="button" class="rm">${t("j_remove")}</button>`;
+    setTags(d.querySelector(".terms"), fe.terms);
+    d.querySelector(".rm").onclick = () => { collectConfig(); c.fields.splice(i, 1); renderConfig(); };
     f.append(d);
   });
-  $("#jPlaces").value = c.places.join("\n"); $("#jLiPlaces").value = (c.linkedin_places || []).join("\n"); $("#jExcl").value = c.exclude.join("\n"); $("#jRadius").value = c.radius_km; $("#jFresh").value = c.max_age_days;
-  $("#jTargetMin").value = c.target_min; $("#jTargetMax").value = c.target_max; $("#jMaxDetails").value = c.max_details; $("#jRemote").checked = !!c.remote;
-  $("#jPages").value = c.pages || 1; $("#jRemotePlaces").value = (c.remote_places || []).join("\n"); $("#jScale").value = c.scale; renderSources();
-  $("#jCompanies").value = (c.companies || []).join("\n"); $("#jAuto").checked = !!c.auto; $("#jAutoHour").value = c.auto_hour ?? 8;
+  setTags($("#jPlaces"), c.places); setTags($("#jLiPlaces"), c.linkedin_places); setTags($("#jExcl"), c.exclude); setTags($("#jRemotePlaces"), c.remote_places); setTags($("#jCompanies"), c.companies);
+  $("#jRadius").value = c.radius_km; $("#jFresh").value = c.max_age_days; $("#jTargetMin").value = c.target_min; $("#jTargetMax").value = c.target_max; $("#jMaxDetails").value = c.max_details;
+  $$("#jconfig .slide").forEach(sl => syncSlide(sl));
+  $("#jRemote").checked = !!c.remote; setSeg($("#jPages"), c.pages || 1); $("#jScale").value = c.scale; renderSources();
+  $("#jAuto").checked = !!c.auto; $("#jAutoHour").value = c.auto_hour ?? 8;
   const sel = $("#jProvider"); sel.innerHTML = `<option value="">(${t("p_tasks")}: ${t("t_rate")})</option>` + (S.providers || []).map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("");
   sel.value = c.provider || "";
+  $("#jModel").value = c.model || ""; setSeg($("#jEffort"), c.effort || "");
 }
 function collectConfig() {
   const c = jcfg;
-  c.fields = $$("#jfields .jfield").map(d => ({name: d.querySelector(".name").value.trim(), terms: lines(d.querySelector(".terms").value), on: d.querySelector(".on").checked})).filter(x => x.name);
-  c.places = lines($("#jPlaces").value); c.linkedin_places = lines($("#jLiPlaces").value); c.exclude = lines($("#jExcl").value);
-  c.radius_km = +$("#jRadius").value || 60; c.max_age_days = +$("#jFresh").value || 30; c.target_min = +$("#jTargetMin").value || 15; c.target_max = +$("#jTargetMax").value || 25;
-  c.max_details = +$("#jMaxDetails").value || 60; c.remote = $("#jRemote").checked; c.pages = +$("#jPages").value || 1; c.remote_places = lines($("#jRemotePlaces").value);
-  if ($("#jsrclist .cantons")) c.cantons = $("#jsrclist .cantons").value.split(/[\s,;]+/).filter(Boolean);
+  c.fields = $$("#jfields .jfield").map(d => ({name: d.querySelector(".name").value.trim(), terms: getTags(d.querySelector(".terms")), on: d.querySelector(".on").checked})).filter(x => x.name);
+  c.places = getTags($("#jPlaces")); c.linkedin_places = getTags($("#jLiPlaces")); c.exclude = getTags($("#jExcl"));
+  c.radius_km = +$("#jRadius").value || 60; c.max_age_days = +$("#jFresh").value || 30; c.target_min = +$("#jTargetMin").value || 15; c.target_max = Math.max(c.target_min, +$("#jTargetMax").value || 25);
+  c.max_details = +$("#jMaxDetails").value || 60; c.remote = $("#jRemote").checked; c.pages = +segVal($("#jPages")) || 1; c.remote_places = getTags($("#jRemotePlaces"));
+  if ($("#jsrclist .cantons")) c.cantons = getTags($("#jsrclist .cantons")).flatMap(x => x.split(/[\s,;]+/)).filter(Boolean);
   c.sources = Object.fromEntries($$("#jsrclist .jsrc[data-id]").map(d => [d.dataset.id, d.querySelector(".on").checked]));
   c.custom_sources = $$("#jsrclist .jsrc:not([data-id])").map(collectSource);
-  c.scale = $("#jScale").value; c.provider = $("#jProvider").value;
-  c.companies = lines($("#jCompanies").value); c.auto = $("#jAuto").checked; c.auto_hour = Math.min(23, Math.max(0, +$("#jAutoHour").value || 0));
+  c.scale = $("#jScale").value; c.provider = $("#jProvider").value; c.model = $("#jModel").value.trim(); c.effort = segVal($("#jEffort"));
+  c.companies = getTags($("#jCompanies")); c.auto = $("#jAuto").checked; c.auto_hour = Math.min(23, Math.max(0, +$("#jAutoHour").value || 0));
   return c;
 }
 // Sources: the catalogue of the server plus the own ones (custom_sources). A feed of the catalogue can be copied and changed.
@@ -1264,12 +1310,13 @@ function renderSources() {
   };
   jsrc.forEach(s => {
     const d = document.createElement("div"); d.className = "jsrc"; d.dataset.id = s.id;
-    d.innerHTML = `<div class="row"><label><input type="checkbox" class="on" ${jcfg.sources[s.id] ? "checked" : ""}> ${esc(s.name)}</label><span class="hint">${esc(t("j_area_" + s.area))}</span><span class="spacer"></span>${s.kind === "feed" ? `<button type="button" class="copy">${t("j_src_copy")}</button>` : ""}<button type="button" class="test">${t("j_src_test")}</button></div><div class="res hint"></div>`;
+    d.innerHTML = `<div class="row"><label class="sw"><input type="checkbox" role="switch" class="switch on" ${jcfg.sources[s.id] ? "checked" : ""}> ${esc(s.name)}</label><span class="hint">${esc(t("j_area_" + s.area))}</span><span class="spacer"></span>${s.kind === "feed" ? `<button type="button" class="copy">${t("j_src_copy")}</button>` : ""}<button type="button" class="test">${t("j_src_test")}</button></div><div class="res hint"></div>`;
     d.querySelector(".test").onclick = test(d, () => s.id);
     if (s.login) {  // jobs.express: sign in once in the browser, the token stays on the server
       const box = document.createElement("div"); box.className = "row";
       box.innerHTML = `<span class="hint">${esc(t(s.connected ? "jx_on" : "jx_off"))}</span><button type="button" class="conn">${t(s.connected ? "jx_disconnect" : "jx_connect")}</button>
-        <label>${t("jx_cantons")} <input class="cantons" value="${esc((jcfg.cantons || []).join(" "))}" placeholder="SH ZH TG"></label>`;
+        <label for="jxCantons">${t("jx_cantons")}</label><div class="tags cantons"><input id="jxCantons" placeholder="SH ZH TG"></div>`;
+      setTags(box.querySelector(".cantons"), jcfg.cantons);
       box.querySelector(".conn").onclick = async () => {
         const again = async () => { collectConfig(); jsrc = await api("/api/search/sources"); renderSources(); };  // keeps unsaved edits
         if (s.connected) { await postJson("/api/jobsexpress/disconnect", {}); return again(); }
@@ -1284,8 +1331,8 @@ function renderSources() {
   });
   (jcfg.custom_sources || []).forEach((s, i) => {
     const d = document.createElement("div"); d.className = "jsrc own"; d.dataset.own = s.id || "";
-    d.innerHTML = `<div class="row"><label><input type="checkbox" class="on" ${s.on ? "checked" : ""}></label><input class="name" value="${esc(s.name || "")}" placeholder="${t("j_src_name")}" aria-label="${t("j_src_name")}"><input class="url" value="${esc(s.url || "")}" placeholder="https://example.com/jobs?q={term}" aria-label="${t("j_src_url")}"><button type="button" class="test">${t("j_src_test")}</button><button type="button" class="rm">${t("j_remove")}</button></div>
-      <div class="row"><label>${t("j_src_match")} <select class="match">${["title", "text", "all"].map(m => `<option value="${m}" ${(s.match || "title") === m ? "selected" : ""}>${t("j_src_match_" + m)}</option>`).join("")}</select></label><label><input type="checkbox" class="remote" ${s.remote ? "checked" : ""}> ${t("j_src_remote")}</label></div>
+    d.innerHTML = `<div class="row"><label class="sw"><input type="checkbox" role="switch" class="switch on" ${s.on ? "checked" : ""} aria-label="${esc(t("j_field_on"))}"></label><input class="name" value="${esc(s.name || "")}" placeholder="${t("j_src_name")}" aria-label="${t("j_src_name")}"><input class="url" value="${esc(s.url || "")}" placeholder="https://example.com/jobs?q={term}" aria-label="${t("j_src_url")}"><button type="button" class="test">${t("j_src_test")}</button><button type="button" class="rm">${t("j_remove")}</button></div>
+      <div class="row"><span class="hint">${t("j_src_match")}</span><div class="seg pick mini match" role="group">${["title", "text", "all"].map(m => `<button type="button" data-v="${m}" class="${(s.match || "title") === m ? "on" : ""}" aria-pressed="${(s.match || "title") === m}">${t("j_src_match_" + m)}</button>`).join("")}</div><label class="sw"><input type="checkbox" role="switch" class="switch remote" ${s.remote ? "checked" : ""}> ${t("j_src_remote")}</label></div>
       <details ${SRC_MAP.some(k => s[k]) ? "open" : ""}><summary>${t("j_src_map")}</summary><div class="hint">${esc(t("j_src_map_hint"))}</div><div class="jmap">${SRC_MAP.map(k => `<label>${t("j_map_" + k)}<input data-k="${k}" value="${esc(s[k] || "")}"></label>`).join("")}</div></details><div class="res hint"></div>`;
     d.querySelector(".test").onclick = test(d, () => collectSource(d));
     d.querySelector(".rm").onclick = () => { collectConfig(); jcfg.custom_sources.splice(i, 1); renderConfig(); };
@@ -1293,7 +1340,7 @@ function renderSources() {
   });
 }
 function collectSource(d) {
-  const s = {id: d.dataset.own, name: d.querySelector(".name").value.trim(), url: d.querySelector(".url").value.trim(), on: d.querySelector(".on").checked, match: d.querySelector(".match").value, remote: d.querySelector(".remote").checked};
+  const s = {id: d.dataset.own, name: d.querySelector(".name").value.trim(), url: d.querySelector(".url").value.trim(), on: d.querySelector(".on").checked, match: segVal(d.querySelector(".match")) || "title", remote: d.querySelector(".remote").checked};
   d.querySelectorAll("[data-k]").forEach(i => { if (i.value.trim()) s[i.dataset.k] = i.value.trim(); });
   return s;
 }
@@ -1325,7 +1372,7 @@ async function pollRun(once) {
   else if (jpoll && !once) { jpoll = null; const f = st.file ? st.file.split("/").pop().replace(/\.md$/, "") : null; loadRuns(f).then(() => { if (f) setPane("run"); }).catch(() => {}); }
 }
 $("#bJStart").onclick = async () => {
-  try { await postJson("/api/search/start", {mode: $("#jMode").value}); } catch (e) { $("#jstate").textContent = t("error") + e.message; return; }
+  try { await postJson("/api/search/start", {mode: segVal($("#jMode")) || "builtin"}); } catch (e) { $("#jstate").textContent = t("error") + e.message; return; }
   jlogNext = 0; $("#jlog").textContent = ""; jpoll = jpoll || 1; pollRun();
 };
 $("#bJStop").onclick = () => postJson("/api/search/stop", {}).catch(() => {});
@@ -1334,12 +1381,50 @@ $("#bJStop").onclick = () => postJson("/api/search/stop", {}).catch(() => {});
 const TEMPLATES = {OpenAI: ["https://api.openai.com/v1", "gpt-5"], OpenRouter: ["https://openrouter.ai/api/v1", "anthropic/claude-sonnet-4.5"], Mistral: ["https://api.mistral.ai/v1", "mistral-large-latest"],
   Groq: ["https://api.groq.com/openai/v1", "llama-3.3-70b-versatile"], Together: ["https://api.together.xyz/v1", "meta-llama/Llama-3.3-70B-Instruct-Turbo"],
   Ollama: ["http://localhost:11434/v1", "llama3"], "LM Studio": ["http://localhost:1234/v1", "local-model"]};
+// Usage: key figures of this month, a stacked bar chart per day or month (by task), the share per task, and the full table.
+let usageMetric = "cost";
+const USAGE_COLORS = ["var(--accent)", "var(--ok)", "var(--warn)", "var(--err)", "#8b5cf6", "#0ea5e9", "#ec4899", "#84cc16", "#64748b", "#d97706"];
 async function renderUsage() {
-  const rows = await api("/api/usage").catch(() => []), el = $("#usage");
+  const [rows, days] = await Promise.all([api("/api/usage").catch(() => []), api("/api/usage?by=day").catch(() => [])]), el = $("#usage");
   if (!rows.length) { el.innerHTML = `<p class="muted">${t("u_none")}</p>`; return; }
-  const n = x => x.toLocaleString(locale());
-  el.innerHTML = `<table><tr><th>${t("u_month")}</th><th>${t("p_tasks")}</th><th>${t("u_provider")}</th><th>${t("u_requests")}</th><th>${t("u_in")}</th><th>${t("u_out")}</th><th>USD</th></tr>` +
-    rows.map(r => `<tr><td>${esc(r.month)}</td><td>${esc(r.task ? t("t_" + r.task) : "?")}</td><td>${esc(r.provider)}</td><td>${n(r.n)}</td><td>${n(r.in)}</td><td>${n(r.out)}</td><td>${r.cost ? r.cost.toFixed(2) : ""}</td></tr>`).join("") + `</table>`;
+  const n = x => x.toLocaleString(locale()), usd = x => "$" + x.toFixed(x < 10 ? 2 : 0);
+  const tokens = x => x >= 1e6 ? (x / 1e6).toLocaleString(locale(), {maximumFractionDigits: 1}) + " M" : x >= 1e3 ? Math.round(x / 1e3).toLocaleString(locale()) + " k" : n(x);
+  const task = k => k === "test" ? t("uc_test") : k ? t("t_" + k) : t("uc_other");
+  const sum = (rs, f) => rs.reduce((a, r) => a + f(r), 0);
+  if (!sum(rows, r => r.cost) && usageMetric === "cost") usageMetric = "tokens";  // no provider reports a cost
+  const val = {cost: r => r.cost, tokens: r => r.in + r.out, n: r => r.n}[usageMetric], fmt = {cost: usd, tokens, n}[usageMetric];
+  const tasks = [...new Set(rows.map(r => r.task))].sort(), color = k => USAGE_COLORS[tasks.indexOf(k) % USAGE_COLORS.length];
+  const pad = x => String(x).padStart(2, "0"), d0 = new Date(), ym = `${d0.getFullYear()}-${pad(d0.getMonth() + 1)}`, cur = rows.filter(r => r.month === ym);
+  const card = (label, v, sub = "") => `<div class="ucard"><span>${label}</span><b>${v}</b>${sub ? `<small>${sub}</small>` : ""}</div>`;
+  const reqs = sum(cur, r => r.n), tin = sum(cur, r => r.in), tout = sum(cur, r => r.out), cost = sum(cur, r => r.cost);
+  // a stacked column per period: one segment per task, the height relative to the busiest period
+  const chart = (keys, label, rs) => {
+    const by = keys.map(k => tasks.map(tk => [tk, sum(rs.filter(r => r.month === k && r.task === tk), val)]).filter(x => x[1] > 0));
+    const max = Math.max(...by.map(b => sum(b, x => x[1])), 1e-9);
+    return `<div class="uchart${keys.length < 8 ? " few" : ""}" role="img" aria-label="${esc(t("uc_chart_aria"))}"><span class="umax">${fmt(max)}</span>` + keys.map((k, i) => {
+      const tot = sum(by[i], x => x[1]);
+      return `<div class="ucol" title="${esc(label(k) + ": " + fmt(tot) + by[i].map(([tk, v]) => "\n" + task(tk) + ": " + fmt(v)).join(""))}"><div class="ubar">` +
+        by[i].map(([tk, v]) => `<i style="height:${v / max * 100}%;background:${color(tk)}"></i>`).join("") + `</div><span>${label(k, i)}</span></div>`;
+    }).join("") + `</div>`;
+  };
+  const last30 = Array.from({length: 30}, (_, i) => { const d = new Date(d0); d.setDate(d.getDate() - 29 + i); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; });
+  const dayLabel = (k, i) => i === undefined ? new Date(k + "T12:00").toLocaleDateString(locale(), {weekday: "short", day: "numeric", month: "short"}) : (i % 5 === 4 || i === 29 ? String(+k.slice(8)) : "");
+  const months = [...new Set(rows.map(r => r.month))].sort();
+  const monthLabel = k => new Date(k + "-15").toLocaleDateString(locale(), {month: "short", year: "numeric"});
+  const share = tasks.map(tk => { const rs = cur.filter(r => r.task === tk); return [tk, sum(rs, val), sum(rs, r => r.n), sum(rs, r => r.in + r.out)]; }).filter(x => x[2]).sort((a, b) => b[1] - a[1]);
+  const top = Math.max(...share.map(x => x[1]), 1e-9);
+  el.innerHTML = `<h4>${t("uc_this_month")}</h4><div class="ucards">` + card(t("uc_cost"), cost ? usd(cost) : "–") + card(t("u_requests"), n(reqs)) +
+      card(t("uc_tokens"), tokens(tin + tout), `${tokens(tin)} ${t("uc_in")} · ${tokens(tout)} ${t("uc_out")}`) +
+      card(t("uc_avg"), reqs ? (cost ? usd(cost / reqs) : tokens(Math.round((tin + tout) / reqs))) : "–", reqs && cost ? tokens(Math.round((tin + tout) / reqs)) + " " + t("uc_tokens_short") : "") + `</div>` +
+    `<div class="uhead"><span class="spacer"></span><div class="seg pick mini" id="uMetric" role="group">` +
+      ["cost", "tokens", "n"].map(m => `<button type="button" data-v="${m}" class="${m === usageMetric ? "on" : ""}" aria-pressed="${m === usageMetric}">${t(m === "n" ? "u_requests" : "uc_" + m)}</button>`).join("") + `</div></div>` +
+    `<div class="ugrid"><div><h4>${t("uc_days")}</h4>${chart(last30, dayLabel, days)}</div><div><h4>${t("uc_months")}</h4>${chart(months, monthLabel, rows)}</div></div>` +
+    `<h4>${t("uc_by_task")}</h4><div class="ushare">` + (share.length ? share.map(([tk, v, k, tok]) =>
+      `<div class="urow"><span><i style="background:${color(tk)}"></i>${esc(task(tk))}</span><div class="utrack"><div style="width:${v / top * 100}%;background:${color(tk)}"></div></div>` +
+      `<b>${fmt(v)}</b><small>${n(k)} × · ${t("uc_avg_short")} ${tokens(Math.round(tok / k))}</small></div>`).join("") : `<p class="muted">${t("u_none")}</p>`) + `</div>` +
+    `<details><summary>${t("uc_table")}</summary><table><tr><th>${t("u_month")}</th><th>${t("p_tasks")}</th><th>${t("u_provider")}</th><th>${t("u_requests")}</th><th>${t("u_in")}</th><th>${t("u_out")}</th><th>USD</th></tr>` +
+    rows.map(r => `<tr><td>${esc(r.month)}</td><td>${esc(task(r.task))}</td><td>${esc(r.provider)}</td><td>${n(r.n)}</td><td>${n(r.in)}</td><td>${n(r.out)}</td><td>${r.cost ? r.cost.toFixed(2) : ""}</td></tr>`).join("") + `</table></details>`;
+  $("#uMetric").onchange = () => { usageMetric = segVal($("#uMetric")); renderUsage(); };
 }
 function renderProviders() {
   renderUsage();
@@ -1369,13 +1454,13 @@ function renderProviders() {
   }
 }
 function providerRows() {
-  const ty = $("#pType").value;
+  const ty = segVal($("#pType"));
   for (const el of $$("#pform [data-for]")) el.classList.toggle("show", el.dataset.for.split(" ").includes(ty));
   $("#ptypehint").textContent = ty === "claude-code" ? t("p_type_hint_claude") : ty === "cli" ? t("p_type_hint_cli") : "";
 }
 function openProviderForm(p) {
   $("#pform").hidden = false; $("#pmsg").textContent = "";
-  $("#pId").value = p?.id || ""; $("#pName").value = p?.name || ""; $("#pType").value = p?.type || "openai-compatible"; $("#pModel").value = p?.model || "";
+  $("#pId").value = p?.id || ""; $("#pName").value = p?.name || ""; setSeg($("#pType"), p?.type || "openai-compatible"); $("#pModel").value = p?.model || "";
   $("#pBase").value = p?.base_url || ""; $("#pCmd").value = p?.cmd || ""; $("#pTemp").value = p?.temperature ?? ""; $("#pMax").value = p?.max_tokens ?? "";
   $("#pKey").value = ""; $("#pClearKey").checked = false; $("#pKeyMasked").textContent = p?.key_masked || "";
   providerRows(); $("#pName").focus();
@@ -1390,7 +1475,7 @@ for (const [name, [base, model]] of Object.entries(TEMPLATES)) {
 }
 $("#pform").onsubmit = async e => {
   e.preventDefault();
-  const body = {provider: {id: $("#pId").value, name: $("#pName").value, type: $("#pType").value, model: $("#pModel").value, base_url: $("#pBase").value, cmd: $("#pCmd").value,
+  const body = {provider: {id: $("#pId").value, name: $("#pName").value, type: segVal($("#pType")), model: $("#pModel").value, base_url: $("#pBase").value, cmd: $("#pCmd").value,
     temperature: $("#pTemp").value, max_tokens: $("#pMax").value}, key: $("#pKey").value, clear_key: $("#pClearKey").checked};
   try { S = await postJson("/api/providers", body); $("#pKey").value = ""; $("#pform").hidden = true; applySettings(); $("#smsg").textContent = t("p_saved"); }
   catch (err) { $("#pmsg").textContent = t("error") + err.message; }
@@ -1430,14 +1515,14 @@ function openNewApp() {
   if (view !== "letters") setView("letters");
   $("#newForm").reset(); $("#newErr").textContent = "";
   const ai = !!S.tasks?.draft;  // no AI for drafts: only "Create without AI", and no tone
-  $("#newForm [type=submit]").hidden = !ai; $("#newPlain").classList.toggle("primary", !ai); $("#newForm").tone.closest("label").hidden = !ai;
+  $("#newForm [type=submit]").hidden = !ai; $("#newPlain").classList.toggle("primary", !ai); $("#newForm .tonepick").hidden = !ai; setSeg($("#newTone"), "");
   $("#newapp").classList.add("on"); $("#newForm").url.focus();
 }
 $("#bNew").onclick = e => { e.stopPropagation(); openNewApp(); };
 $("#newPlain").onclick = () => newApp(true);
 $("#newForm").onsubmit = e => { e.preventDefault(); newApp(!S.tasks?.draft); };
 async function newApp(plain) {  // plain: no AI, only the letter frame with the posting
-  const f = $("#newForm"), job = {url: f.url.value.trim(), text: f.text.value.trim(), company: f.company.value.trim(), title: f.title.value.trim(), tone: f.tone.value};
+  const f = $("#newForm"), job = {url: f.url.value.trim(), text: f.text.value.trim(), company: f.company.value.trim(), title: f.title.value.trim(), tone: segVal($("#newTone"))};
   if (!job.url && !job.text) { $("#newErr").textContent = t("new_need"); return; }
   let r;
   try { r = await postJson("/api/search/draft", {job, plain}); } catch (err) { $("#newErr").textContent = err.message; return; }

@@ -63,8 +63,8 @@ function renderSuggestions() {
   if (!suggestions.length) { el.innerHTML = ""; return; }
   el.innerHTML = `<h3>${t("lr_proposals")} (${suggestions.length})</h3><p class="hint">${t("lr_proposals_hint")}</p>` +
     suggestions.map((v, i) => `<div class="suggestion${v.on ? "" : " off"}" data-i="${i}">` +
-      `<label class="sughead"><input type="checkbox" class="on" ${v.on ? "checked" : ""}><input class="title" value="${esc(v.title)}">` +
-      `<select class="type">${["feedback", "user", "project", "reference"].map(x => `<option ${x === v.type ? "selected" : ""}>${x}</option>`).join("")}</select></label>` +
+      `<div class="sughead"><input type="checkbox" role="switch" class="switch on" ${v.on ? "checked" : ""} aria-label="${esc(v.title)}"><input class="title" value="${esc(v.title)}">` +
+      `<div class="seg pick mini type" role="group">${["feedback", "user", "project", "reference"].map(x => `<button type="button" data-v="${x}" class="${x === v.type ? "on" : ""}" aria-pressed="${x === v.type}">${x}</button>`).join("")}</div></div>` +
       `<input class="desc" value="${esc(v.description)}" placeholder="${t("lr_desc_ph")}">` +
       `<textarea class="body" rows="6">${esc(v.body)}</textarea>` +
       `<div class="sugfoot"><code>${esc(v.file)}</code>${learnExisting.includes(v.file) ? `<span class="warn">${t("lr_replaces")}</span>` : `<span class="ok">${t("lr_newfile")}</span>`}` +
@@ -74,7 +74,7 @@ function renderSuggestions() {
     const v = suggestions[+box.dataset.i];
     box.querySelector(".on").onchange = e => { v.on = e.target.checked; box.classList.toggle("off", !v.on); };
     box.querySelector(".title").oninput = e => v.title = e.target.value;
-    box.querySelector(".type").onchange = e => v.type = e.target.value;
+    box.querySelector(".type").onchange = e => v.type = segVal(e.currentTarget);
     box.querySelector(".desc").oninput = e => v.description = e.target.value;
     box.querySelector(".body").oninput = e => v.body = e.target.value;
   }

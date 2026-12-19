@@ -1104,7 +1104,7 @@ GET = {
     "/api/log": get_log,
     "/api/thunderbird": get_thunderbird,
     "/api/versions": get_versions,
-    "/api/usage": lambda q, b: ai.usage(),
+    "/api/usage": lambda q, b: ai.usage(by=q1(q, "by", "month")),
     "/api/export": get_export,
     "/api/update": get_update,
     "/calendar.ics": get_calendar,

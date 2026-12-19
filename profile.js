@@ -31,7 +31,7 @@ async function loadProfile() {
   f.rc_min.value = rc.words_min || 0; f.rc_max.value = rc.words_max || 0; f.rc_chars.value = (rc.chars || []).join("\n");
   f.dn_cover_letter.value = prof.file_names.cover_letter; f.dn_cv.value = prof.file_names.cv;
   for (const k of FILE_KEYS) f["df_" + k].value = prof.files[k];
-  f.folders.value = (prof.document_folders || []).map(o => o.category && o.category !== o.path.split("/").pop() ? `${o.path}: ${o.category}` : o.path).join("\n");
+  setTags($("#prFolders"), (prof.document_folders || []).map(o => o.category && o.category !== o.path.split("/").pop() ? `${o.path}: ${o.category}` : o.path));
   for (const k of ["photo", "signature"]) imagePreview(k);
   for (const [k, v] of Object.entries(d.files)) {
     const opt = $(`#prFileSelect option[value="${k}"]`);
@@ -60,7 +60,7 @@ $("#prForm").onsubmit = async e => {
     rule_check: {words_min: +f.rc_min.value || 0, words_max: +f.rc_max.value || 0, chars: f.rc_chars.value.split("\n").filter(z => z !== "")},
     file_names: {cover_letter: f.dn_cover_letter.value, cv: f.dn_cv.value},
     files: Object.fromEntries(FILE_KEYS.map(k => [k, f["df_" + k].value])),
-    document_folders: f.folders.value.split("\n").map(z => z.trim()).filter(Boolean).map(z => {
+    document_folders: getTags($("#prFolders")).map(z => {
       const i = z.lastIndexOf(":"); return i > 0 ? {path: z.slice(0, i).trim(), category: z.slice(i + 1).trim()} : {path: z, category: ""};
     })};
   for (const k of TEXT_FIELDS) body[k] = f[k].value;

@@ -60,12 +60,12 @@ def check_cancelled():
         raise AIError("Cancelled")
 
 
-def _run(args, inp, timeout, cwd):
+def _run(args, inp, timeout, cwd, env=None):
     """subprocess.run with a handle for cancel()."""
     me = threading.get_ident()
     check_cancelled()
     proc = subprocess.Popen(args, stdin=subprocess.PIPE if inp is not None else subprocess.DEVNULL, stdout=subprocess.PIPE,
-                            stderr=subprocess.PIPE, cwd=cwd)  # bytes: UTF-8 and \n exactly, also on Windows (text mode writes \r\n there)
+                            stderr=subprocess.PIPE, cwd=cwd, env=env)  # bytes: UTF-8 and \n exactly, also on Windows (text mode writes \r\n there)
     _PROCS[me] = proc
     try:
         out, err = proc.communicate(None if inp is None else inp.encode("utf-8"), timeout=timeout)
@@ -141,8 +141,9 @@ def record(p, tin=0, tout=0, cost=None):
         pass  # usage is a convenience, never a reason to fail the job
 
 
-def usage(months=6):
-    """Totals per month and task: requests, tokens in and out, cost."""
+def usage(months=6, by="month"):
+    """Totals per month (or with by="day" per day of the last 31 days with use) and task: requests, tokens in and out, cost."""
+    size, months = (10, 31) if by == "day" else (7, months)
     out = {}
     try:
         text = USAGE.read_text("utf-8")
@@ -153,7 +154,7 @@ def usage(months=6):
             r = json.loads(line)
         except json.JSONDecodeError:
             continue
-        k = (r.get("ts", "")[:7], r.get("task") or "", r.get("provider") or "")
+        k = (r.get("ts", "")[:size], r.get("task") or "", r.get("provider") or "")
         a = out.setdefault(k, {"month": k[0], "task": k[1], "provider": k[2], "n": 0, "in": 0, "out": 0, "cost": 0.0})
         a["n"] += 1
         a["in"] += r.get("in", 0)
@@ -199,19 +200,29 @@ def split_cmd(cmd, nt=os.name == "nt"):
     return [a[1:-1] if len(a) > 1 and a[0] == a[-1] == '"' else a for a in shlex.split(cmd, posix=False)]
 
 
-def run_claude(prompt, cwd, model="", allowed=None, disallowed=None, timeout=900, resume="", info=None, task=""):
-    """resume: continue a Claude session; info (dict) receives the session_id of the answer; task: for the usage log."""
+def run_claude(prompt, cwd, model="", allowed=None, disallowed=None, timeout=900, resume="", info=None, task="", system=None, effort=""):
+    """resume: continue a Claude session; info (dict) receives the session_id of the answer; task: for the usage log.
+    system: a plain completion instead of an agent: this system prompt replaces Claude Code's, and no tools, MCP servers,
+    skills, project settings or CLAUDE.md files are loaded (about 55k tokens less per call; user settings such as the
+    effort level stay)."""
     cmd = ["claude", "-p", prompt, "--output-format", "json"]
+    env = None
+    if system is not None:
+        cmd += ["--system-prompt", system, "--tools", "", "--strict-mcp-config", "--disable-slash-commands",
+                "--setting-sources", "user", "--no-session-persistence"]
+        env = {**os.environ, "CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1"}
     if resume:
         cmd += ["--resume", resume]
     if model:
         cmd += ["--model", model]
+    if effort:
+        cmd += ["--effort", effort]
     if allowed:
         cmd += ["--allowedTools", *allowed]
     if disallowed:
         cmd += ["--disallowedTools", *disallowed]
     try:
-        r = _run(cmd, None, timeout, cwd)
+        r = _run(cmd, None, timeout, cwd, env)
     except FileNotFoundError:
         raise AIError("Command claude not found (is Claude Code installed?)")
     try:
@@ -235,8 +246,8 @@ def complete(p, prompt, system="", max_tokens=None, temperature=None, timeout=30
     mt = int(max_tokens or p.get("max_tokens") or 8000)
     temp = temperature if temperature is not None else p.get("temperature")
     if t == "claude-code":
-        full = f"{system}\n\n{prompt}" if system else prompt
-        return run_claude(full, cwd or Path.cwd(), p.get("model", ""), allowed, list(disallowed or []) + NO_WEB, timeout, task=p.get("_task", ""))
+        return run_claude(prompt, cwd or Path.cwd(), p.get("model", ""), allowed, list(disallowed or []) + NO_WEB, timeout, task=p.get("_task", ""),
+                          system=system or "You answer exactly as the user's instructions ask.", effort=p.get("effort", ""))
     if t == "cli":
         args = split_cmd(p.get("cmd") or "")
         if not args:
@@ -328,6 +339,7 @@ if __name__ == "__main__":  # small self-test without network
     assert complete({"type": "cli", "cmd": "cat", "name": "Cat", "_task": "rate"}, "hi") == "hi"
     record({"_task": "rate", "name": "Cat"}, 10, 5, 0.01)
     assert usage()[0] | {"month": ""} == {"month": "", "task": "rate", "provider": "Cat", "n": 2, "in": 10, "out": 5, "cost": 0.01}, usage()
+    assert len(usage(by="day")[0]["month"]) == 10 and usage(by="day")[0]["n"] == 2
 
     def slow():
         try:

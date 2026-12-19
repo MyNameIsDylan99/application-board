@@ -300,8 +300,8 @@ function renderKeySettings() {
   const clash = conflicts();
   stopRecording(false);
   el.innerHTML = `<div class="hint">${esc(t("k_hint"))}</div><div class="hint">${esc(t("k_vim_note"))}</div>
-    <div class="row"><label>${t("k_leader")}</label><select id="kLeader">${[["<Space>", t("k_space")], ["\\", "\\"], [",", ","], [";", ";"]].map(([v, n]) =>
-      `<option value="${esc(v)}" ${leaderTok() === v ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></div>` +
+    <div class="row"><label>${t("k_leader")}</label><div class="seg pick" id="kLeader" role="group">${[["<Space>", t("k_space")], ["\\", "\\"], [",", ","], [";", ";"]].map(([v, n]) =>
+      `<button type="button" data-v="${esc(v)}" class="${leaderTok() === v ? "on" : ""}" aria-pressed="${leaderTok() === v}">${esc(n)}</button>`).join("")}</div></div>` +
     KEY_CONTEXTS.map(c => `<h3 class="grp">${esc(t("kc_" + c))}</h3>` + ACTIONS.filter(a => a.ctx === c).map(a => {
       const val = keysOf(a).join(" "), bad = keysOf(a).filter(k => !parseSeq(k)), cl = clash[a.id];
       return `<div class="row krow" data-id="${a.id}"><label>${esc(t(a.desc))}</label><input class="kin" value="${esc(val)}" spellcheck="false" aria-label="${esc(t(a.desc))}">` +
@@ -316,10 +316,10 @@ function renderKeySettings() {
     r.querySelector(".kdef").onclick = () => { r.querySelector(".kin").value = ACTION[r.dataset.id].keys.join(" "); };
     r.querySelector(".krec").onclick = e => recording?.btn === e.currentTarget ? stopRecording(false) : startRecording(r.querySelector(".kin"), e.currentTarget);
   }
-  $("#kSave").onclick = () => storeKeys(collectKeys(), $("#kLeader").value);
+  $("#kSave").onclick = () => storeKeys(collectKeys(), segVal($("#kLeader")));
   $("#kResetAll").onclick = () => storeKeys({}, "<Space>");
   $("#kJsonApply").onclick = () => {
-    try { const o = JSON.parse($("#kJson").value || "{}"); if (typeof o !== "object" || Array.isArray(o)) throw new Error("{}"); storeKeys(o, $("#kLeader").value); }
+    try { const o = JSON.parse($("#kJson").value || "{}"); if (typeof o !== "object" || Array.isArray(o)) throw new Error("{}"); storeKeys(o, segVal($("#kLeader"))); }
     catch (err) { $("#kmsg").textContent = t("error") + err.message; }
   };
 }

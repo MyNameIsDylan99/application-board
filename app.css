@@ -810,3 +810,98 @@ pre.diffbox div{padding:0 10px}pre.diffbox .del{background:var(--del)}pre.diffbo
 .fontpick .flist button:hover,.fontpick .flist button.on{background:var(--panel2)}
 .fontpick .flist .fhead{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);padding:8px 8px 3px;border-top:1px solid var(--line);margin-top:4px}
 .fontpick .flist .fhead:first-of-type{border-top:0;margin-top:0}
+/* ---------- Search settings: fields, tag inputs, sliders, switches ---------- */
+#jconfig .fgrid{display:grid;grid-template-columns:1fr 1fr;gap:20px 32px}
+#jconfig .field{min-width:0}
+#jconfig .field.wide{grid-column:1/-1}
+#jconfig .field>label:not(.sw),#jconfig h2 label{display:block;margin-bottom:6px;font-size:13px;color:var(--muted)}
+#jconfig h2 label{color:inherit;margin:0}
+#jconfig .field .hint{margin:6px 0 0}
+#jconfig .field .row{margin:10px 0 0}
+#jconfig .field .row>label:first-child{min-width:0}
+#jconfig .needs-remote,#jconfig .needs-auto{transition:opacity .15s}
+#jconfig section:has(#jRemote:not(:checked)) .needs-remote,#jconfig .field:has(#jAuto:not(:checked)) .needs-auto{opacity:.45}
+#jconfig .warnhint{margin:0;padding:8px 12px;border-left:3px solid var(--warn);border-radius:var(--rs);background:color-mix(in srgb,var(--warn) 8%,transparent);color:var(--fg)}
+/* tag input */
+.tags{display:flex;flex-wrap:wrap;gap:6px;align-items:center;min-height:38px;padding:5px 6px;border:1px solid var(--line2);border-radius:var(--rs);background:var(--panel);cursor:text;transition:border-color .15s,box-shadow .15s}
+.tags:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 18%,transparent)}
+body .tags input{flex:1;min-width:150px;border:0;background:transparent;padding:3px 4px;box-shadow:none;outline:none;border-radius:0}
+.tags .tag{display:inline-flex;align-items:center;gap:2px;max-width:100%;padding:2px 3px 2px 10px;border-radius:99px;background:var(--sel);color:var(--fg);border:1px solid color-mix(in srgb,var(--accent) 30%,transparent);font-size:12.5px;line-height:1.5;cursor:default;animation:tagin .12s ease-out}
+.tags .tag>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tags .x{border:0;background:transparent;padding:0;width:18px;height:18px;border-radius:50%;justify-content:center;color:var(--muted);font-size:14px;line-height:1}
+.tags .x:hover{background:color-mix(in srgb,var(--fg) 12%,transparent);color:var(--fg)}
+.tags .x:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.tags.neg .tag{background:color-mix(in srgb,var(--err) 10%,var(--panel));border-color:color-mix(in srgb,var(--err) 35%,transparent)}
+@keyframes tagin{from{transform:scale(.85);opacity:0}}
+/* slider with its number; --a/--b are the filled part as 0..1, set by syncSlide */
+.slide{display:flex;align-items:flex-start;gap:16px;--a:0;--b:.5;--thumb:18px;
+  --fill:linear-gradient(to right,var(--track) calc(var(--thumb)/2 + (100% - var(--thumb)) * var(--a)),var(--accent) 0,var(--accent) calc(var(--thumb)/2 + (100% - var(--thumb)) * var(--b)),var(--track) 0)}
+.slide,.slide *{--track:color-mix(in srgb,var(--fg) 15%,var(--panel))}
+.slide .rail{flex:1;min-width:0}
+.slide .ends{display:flex;justify-content:space-between;font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
+.slide .val{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--muted);white-space:nowrap}
+#jmain .slide .val input{width:66px;text-align:right;font-variant-numeric:tabular-nums}
+#jmain input[type=range]{appearance:none;-webkit-appearance:none;display:block;width:100%;height:34px;margin:0;padding:0;border:0;border-radius:99px;background:transparent;box-shadow:none;cursor:pointer}
+#jmain input[type=range]::-webkit-slider-runnable-track{height:6px;border-radius:99px;background:var(--fill)}
+#jmain input[type=range]::-moz-range-track{height:6px;border-radius:99px;background:var(--fill)}
+#jmain input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:var(--thumb);height:var(--thumb);margin-top:calc((6px - var(--thumb))/2);border-radius:50%;background:var(--panel);border:2px solid var(--accent);box-shadow:0 1px 3px rgba(0,0,0,.25);transition:transform .12s}
+#jmain input[type=range]::-moz-range-thumb{box-sizing:border-box;width:var(--thumb);height:var(--thumb);border-radius:50%;background:var(--panel);border:2px solid var(--accent);box-shadow:0 1px 3px rgba(0,0,0,.25);transition:transform .12s}
+#jmain input[type=range]:active::-webkit-slider-thumb{transform:scale(1.15)}
+#jmain input[type=range]:active::-moz-range-thumb{transform:scale(1.15)}
+#jmain input[type=range]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+/* two handles on one track: both ranges lie on top of each other, only the thumbs take the pointer */
+.slide .dual{position:relative;height:34px}
+.slide .dual::before{content:"";position:absolute;left:0;right:0;top:14px;height:6px;border-radius:99px;background:var(--fill)}
+#jmain .slide .dual input{position:absolute;inset:0;pointer-events:none}
+#jmain .slide .dual input::-webkit-slider-runnable-track{background:transparent}
+#jmain .slide .dual input::-moz-range-track{background:transparent}
+#jmain .slide .dual input::-webkit-slider-thumb{pointer-events:auto}
+#jmain .slide .dual input::-moz-range-thumb{pointer-events:auto}
+/* switch: a checkbox with role="switch" */
+input.switch{appearance:none;-webkit-appearance:none;position:relative;flex:none;width:36px;height:20px;margin:0;padding:0;border:0;border-radius:99px;background:color-mix(in srgb,var(--fg) 22%,var(--panel));cursor:pointer;transition:background .15s}
+input.switch::before{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.3);transition:transform .15s}
+input.switch:checked{background:var(--accent)}
+input.switch:checked::before{transform:translateX(16px)}
+input.switch:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+label.sw{display:inline-flex;align-items:center;gap:10px;font-size:13px;cursor:pointer}
+#jconfig .jfield{align-items:center}
+@media (max-width:900px){#jconfig .fgrid{grid-template-columns:1fr}}
+#jconfig .needs-remote{margin-top:12px}
+#jconfig .needs-remote>label{display:block;margin-bottom:6px;font-size:13px;color:var(--muted)}
+#jmain .jsrc .tags.cantons{width:auto;flex:0 1 240px;min-height:32px;padding:3px 5px}
+#jmain .jsrc .tags.cantons input{min-width:60px}
+#jmain .jsrc label.sw{gap:10px}
+#jconfig .field>input,#jconfig .field>select{width:100%;max-width:340px}
+[data-theme="pixel"] .tags .tag{border-radius:0}[data-theme="pixel"] .tags .x{box-shadow:none;border:0;background:transparent}
+.prform .tonepick{display:flex;flex-direction:column;align-items:flex-start;gap:4px;font-size:13px}.prform .tonepick>span{color:var(--muted)}
+.seg.pick{box-shadow:inset 0 0 0 1px var(--line)}
+.asech:has(#aSource){flex-wrap:wrap}#aSource{flex:1 0 100%;order:2}#aSource button{flex:1;white-space:nowrap}
+/* usage charts */
+#usage{max-width:900px}
+#usage h4{margin:14px 0 6px;font-size:12px;font-weight:600;color:var(--muted)}
+.ucards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.ucard{display:flex;flex-direction:column;gap:2px;padding:10px 12px;border:1px solid var(--line);border-radius:var(--rs);background:var(--panel)}
+.ucard>span{font-size:12px;color:var(--muted)}.ucard>b{font-size:20px;font-variant-numeric:tabular-nums}.ucard>small{font-size:11px;color:var(--muted)}
+.uhead{display:flex;align-items:center;margin-top:12px}
+.ugrid{display:grid;grid-template-columns:2fr 1fr;gap:20px}
+.uchart{display:flex;align-items:stretch;gap:3px;height:150px;padding:6px 0 0;border-bottom:1px solid var(--line2)}
+.ucol{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px;position:relative}
+.ucol:hover .ubar{filter:brightness(1.1)}
+.ucol:hover{background:color-mix(in srgb,var(--fg) 5%,transparent);border-radius:4px 4px 0 0}
+.ubar{flex:1;display:flex;flex-direction:column-reverse}
+.ubar i{display:block;min-height:1px}.ubar i:last-child{border-radius:3px 3px 0 0}
+.ucol>span{position:absolute;top:100%;left:50%;transform:translateX(-50%);padding-top:3px;font-size:10px;color:var(--muted);white-space:nowrap}
+.uchart{margin-bottom:20px}
+.ushare{display:flex;flex-direction:column;gap:6px}
+.urow{display:grid;grid-template-columns:minmax(120px,220px) 1fr 70px minmax(120px,auto);align-items:center;gap:10px;font-size:13px}
+.urow>span{display:flex;align-items:center;gap:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.urow>span i{flex:none;width:10px;height:10px;border-radius:3px}
+.urow>b{text-align:right;font-variant-numeric:tabular-nums}.urow>small{color:var(--muted);font-size:11px;font-variant-numeric:tabular-nums}
+.utrack{height:8px;border-radius:99px;background:color-mix(in srgb,var(--fg) 8%,var(--panel))}.utrack>div{height:100%;border-radius:99px;min-width:2px}
+#usage details{margin-top:14px}#usage summary{cursor:pointer;font-size:12px;color:var(--muted)}
+@media (max-width:900px){.ucards{grid-template-columns:1fr 1fr}.ugrid{grid-template-columns:1fr}.urow{grid-template-columns:1fr 60px}.urow .utrack,.urow small{grid-column:1/-1}}
+[data-theme="pixel"] .ubar i,[data-theme="pixel"] .utrack,[data-theme="pixel"] .utrack>div,[data-theme="pixel"] .ucard{border-radius:0}
+.uchart{position:relative}.umax{position:absolute;top:-12px;right:0;font-size:10px;color:var(--muted);font-variant-numeric:tabular-nums}
+.uchart::before{content:"";position:absolute;left:0;right:0;top:6px;border-top:1px dashed var(--line)}
+.uchart.few{justify-content:space-around}.uchart.few .ucol{flex:0 1 56px}
+.urow{grid-template-columns:minmax(140px,270px) 1fr 70px minmax(120px,auto)}

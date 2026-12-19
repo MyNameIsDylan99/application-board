@@ -27,6 +27,7 @@ from sources import norm as _norm, strip_html
 
 PAUSE = float(os.environ.get("RV_PAUSE", "2.5"))
 MAX_DETAILS = 60
+EFFORTS = ("low", "medium", "high", "xhigh", "max")  # claude --effort
 RUN = {"state": "idle", "log": [], "n": {}, "file": "", "mode": ""}
 _stop = threading.Event()
 
@@ -77,7 +78,7 @@ def default_config(root):
     scale = m.group(1).strip() if m else "A direct fit, B worth a look, C borderline. When in doubt, one grade lower."
     return {"fields": fields, "places": places, "centers": [], "radius_km": 60, "remote": True, "max_age_days": 30, "target_min": 15, "target_max": 25,
             "sources": {"jobs_ch": True, "linkedin": True}, "custom_sources": [], "pages": 1, "linkedin_places": ["Schweiz"], "remote_places": [], "cantons": [], "exclude": [],
-            "scale": scale, "provider": "", "hidden": [], "max_details": MAX_DETAILS,
+            "scale": scale, "provider": "", "model": "", "effort": "", "hidden": [], "max_details": MAX_DETAILS,
             "companies": [], "auto": False, "auto_hour": 8}
 
 
@@ -97,6 +98,11 @@ def check_config(cfg):
     cfg["pages"] = min(sources.MAX_PAGES, max(1, int(cfg.get("pages") or 1)))
     cfg["cantons"] = sorted({c.strip().upper() for c in cfg.get("cantons") or [] if c.strip().upper() in CANTONS})
     cfg["companies"] = [sources.company_line(x) for x in cfg.get("companies") or [] if x.strip()]
+    cfg["model"] = str(cfg.get("model") or "").strip()
+    if cfg["model"].startswith("-") or " " in cfg["model"]:
+        raise ValueError(f"Model: {cfg['model']}")
+    if cfg.get("effort") not in (None, "", *EFFORTS):
+        raise ValueError(f"Effort: {cfg['effort']}")
     ids, own = set(), []
     for s in cfg.get("custom_sources") or []:
         s = sources.clean_custom(s)
@@ -389,7 +395,7 @@ def constraints(cfg):
 def _run_claude(root):
     cfg = load_config(root)
     log("Starting claude -p /stellensuche (agentic, needs Claude Code)")
-    text = ai.run_claude(f"/stellensuche {constraints(cfg)}", root, timeout=3600,
+    text = ai.run_claude(f"/stellensuche {constraints(cfg)}", root, cfg.get("model", ""), timeout=3600, effort=cfg.get("effort", ""),
                          allowed=["Read", "Write", "Edit", "Glob", "Grep", "WebFetch", "WebSearch", "Skill", "Bash(python:*)", "Bash(python3:*)", "mcp__claude-in-chrome",
                                   "mcp__jobs-express__search_jobs", "mcp__jobs-express__get_job", "mcp__jobs-express__search_companies", "mcp__jobs-express__get_company"], task="rate")
     for line in text.splitlines():
@@ -448,6 +454,8 @@ def applied_to(c, letters, days, today=None):
 
 def _run(root, provider, lang="de"):
     cfg = load_config(root)
+    if provider:  # model and effort of the search settings, for the rating only
+        provider = {**provider, "model": cfg.get("model") or provider.get("model", ""), "effort": cfg.get("effort", "")}
     earlier = earlier_ratings(root)
     known = job_history.known(str(root))
     hidden = {job_history.normalize(u) for u in cfg.get("hidden", [])}
@@ -804,10 +812,18 @@ if __name__ == "__main__":  # self-test without network: parser and writer again
     cc = check_config({"sources": {"jobs_ch": 1, "nope": True}, "pages": 99, "companies": ["https://jobs.lever.co/acme Acme", " "],
                        "custom_sources": [{"name": "A", "url": "https://a.ch"}, {"name": "A", "url": "https://b.ch"}]})
     assert cc["sources"] == {"jobs_ch": True} and cc["pages"] == 5 and cc["companies"] == ["lever:acme Acme"] and [x["id"] for x in cc["custom_sources"]] == ["own_a", "own_a_2"], cc
+    assert check_config({"sources": {}, "model": " sonnet ", "effort": "low"})["model"] == "sonnet"
+    for bad in ({"model": "--x"}, {"effort": "huge"}):
+        try:
+            check_config({"sources": {}, **bad})
+            raise AssertionError(bad)
+        except ValueError:
+            pass
     import tempfile
     from pathlib import Path
     tmp = Path(tempfile.mkdtemp())
     assert not due(tmp, {"auto": False}) and due(tmp, {"auto": True, "auto_hour": 0})
+    assert {"model", "effort"} <= default_config(tmp).keys()  # the server only saves keys of the defaults
     assert not due(tmp, {"auto": True, "auto_hour": 8}, datetime(2026, 1, 1, 7))
     for lang, german in (("de", True), ("en", False), ("de", False)):  # what write_run writes, parse_run reads back; both layouts
         root = Path(tempfile.mkdtemp())
