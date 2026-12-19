@@ -1,2 +1,3 @@
 // theme, accent and rail state from the local cache before the first paint so nothing flickers (no inline script: CSP)
+document.documentElement.classList.add("noanim");  // app.js turns motion on after loading (if wanted)
 try{const t=localStorage.getItem("rv-theme");if(t&&t!=="system")document.documentElement.dataset.theme=t;const a=localStorage.getItem("rv-accent");if(a)document.documentElement.style.setProperty("--accent",a);const f=JSON.parse(localStorage.getItem("rv-fonts")||"{}");for(const k in f)if(f[k])document.documentElement.style.setProperty(k,`"${f[k]}", ${k==="--mono"?"ui-monospace,monospace":"system-ui,sans-serif"}`);if(localStorage.getItem("rv-rail")==="1")document.documentElement.classList.add("rail-open")}catch{}

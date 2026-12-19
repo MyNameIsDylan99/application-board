@@ -67,7 +67,7 @@ TABS = ("letters", "jobs")
 DEFAULT_PROVIDER = {"id": "claude-code", "name": "Claude Code", "type": "claude-code", "model": "", "base_url": "", "cmd": "", "key_ref": "", "temperature": None, "max_tokens": None}
 DEFAULTS = {"root": str(DEFAULT_ROOT), "theme": "system", "accent": "", "lang": "de", "vim": True, "spellcheck": True, "layout": None, "update_check": False,
             "providers": [dict(DEFAULT_PROVIDER)], "tasks": {t: "claude-code" for t in TASKS}, "tab": "letters",
-            "keys": {}, "leader": "<Space>", "font_ui": "", "font_mono": "", "font_system": False}
+            "keys": {}, "leader": "<Space>", "font_ui": "", "font_mono": "", "font_system": False, "animations": True}
 LOCK = threading.Lock()  # the state file and settings.json are written by the handler and by AI jobs
 JOBS = {}  # "kind:key" -> {"state": "running"|"done"|"error"|"cancelled", "text", ...result, "thread": id}
 SAVE_BACKUP_EVERY = timedelta(minutes=10)  # manual saves keep a version at most this often
@@ -262,7 +262,7 @@ def update_settings(body):
             v = {**s["tasks"], **v}
         elif k == "providers":
             raise ValueError("change providers through /api/providers")
-        elif k in ("vim", "spellcheck", "update_check", "font_system"):
+        elif k in ("vim", "spellcheck", "update_check", "font_system", "animations"):
             v = bool(v)
         elif k in ("font_ui", "font_mono") and not re.fullmatch(r"[\w \-.]{0,80}", v or ""):
             raise ValueError("font names may contain letters, digits, spaces, - and . only")

@@ -486,6 +486,24 @@ details.ev[open]>summary.evh::before{transform:rotate(45deg)}
 @media (max-width:1100px){#pboard{grid-template-columns:repeat(2,minmax(0,1fr))}#pboard .bcol{min-height:90px}#pipe.dossier-open #pmain{display:none}#dossier{width:auto;flex:1}}
 @media (max-width:640px){#pboard{grid-template-columns:1fr}.arow{grid-template-columns:1fr 1fr}.aform{grid-template-columns:1fr 1fr}}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
+/* ---------- Motion: small and quick; off in the settings (html.noanim) or with reduced motion ---------- */
+html.noanim *,html.noanim *::before,html.noanim *::after{transition:none!important;animation:none!important}
+@keyframes viewin{from{opacity:0}}
+@keyframes secin{from{opacity:0;transform:translateY(6px)}}
+@keyframes menuin{from{opacity:0;transform:translateY(-4px) scale(.98)}}
+:is(#ws,#jobs,#pipe,#profile,#knowledge,#settings):not([hidden]){animation:viewin .18s ease-out}
+.page>section:not([hidden]){animation:secin .22s ease-out}
+.menu.open .menulist{animation:menuin .14s ease-out;transform-origin:top right}
+#whichkey:not([hidden]){animation:toastin .14s ease-out}
+@supports (appearance: base-select){
+  ::picker(select){transition:opacity .14s,translate .14s,display .14s allow-discrete,overlay .14s allow-discrete}
+  ::picker(select):not(:popover-open){opacity:0;translate:0 -4px}
+  @starting-style{::picker(select):popover-open{opacity:0;translate:0 -4px}}
+}
+/* the sliding highlight of tab rows (glide() in app.js): a copy of the new tab's highlight runs from the old tab to it */
+.glide{position:absolute;z-index:0;pointer-events:none;box-sizing:border-box;margin:0}
+.gliding .on{background:transparent!important;box-shadow:none!important;border-color:transparent!important}
+.gliding :is(.railbtn,#snav button,#prnav button,.seg>button){position:relative;z-index:1}
 
 /* ---------- Theme "Pixel": pixel font, square blocks with edge light, stone, dirt and grass.
    Only own CSS, no graphics from the game. ---------- */
@@ -773,7 +791,12 @@ pre.diffbox div{padding:0 10px}pre.diffbox .del{background:var(--del)}pre.diffbo
    page zoom and follows the theme. Browsers without base-select keep their native list. */
 @supports (appearance: base-select) {
   select,::picker(select){appearance:base-select}
-  select{display:inline-flex;align-items:center;gap:6px;cursor:pointer}
+  select{display:inline-flex;align-items:center;gap:6px;cursor:pointer;min-width:0;max-width:100%}
+  /* a select with <button><selectedcontent> (long file paths) shortens its text with … instead of running out */
+  select>button:not(#_){all:unset;display:block;min-width:0;flex:1}  /* #_ only outweighs the general button rules (themes, .page button …) */
+  select selectedcontent{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  ::picker(select){max-width:min(90vw,640px)}
+  select option{overflow-wrap:anywhere;white-space:normal}
   select::picker-icon{color:var(--muted);transition:transform .15s}
   select:open::picker-icon{transform:rotate(180deg)}
   ::picker(select){max-height:min(70vh,480px);overflow-y:auto;background:var(--panel);color:var(--fg);border:1px solid var(--line2);

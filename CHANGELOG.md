@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Small animations: in the side rail, the settings and profile navigation and every button group the highlight slides to the new tab (in each theme's own look); views and settings sections fade in, the … menu, dropdowns and the key hint pop in. Settings → Appearance → Animations turns them off; with the system's reduced motion they stay off.
+- Fixed: with the side panel open, a long template path (Profile → Templates) ran out on the right. A dropdown no longer grows past its box, the template choice shortens a long path with …
 - Claude Code as AI: ratings, checks and other one-shot answers run as a plain completion (own system prompt, no tools, MCP servers, skills, project settings or CLAUDE.md files). Same model and effort level, about 80% fewer tokens per rating (about 55k down to about 10k).
 - Usage (AI providers) as charts: this month's cost, calls, tokens and cost per call; stacked bars per day (last 30 days) and per month, coloured by task; a bar per task with calls and average tokens. Cost, tokens or calls can be switched; the table is still there, folded. `/api/usage?by=day` gives the daily totals.
 - The same controls across the app: on/off settings are switches (editor, updates, fonts, Swiss spelling, remove key, own sources, learning proposals); short choices are button groups (language, provider type, search mode, tone of a new application, source of a new pipeline entry, match of an own source, learning type, leader key); linked document folders in the profile are a tag field.

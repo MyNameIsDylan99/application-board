@@ -181,7 +181,7 @@ async function loadTemplates() {
   for (const card of $$(".tplcard")) {
     const kind = card.dataset.kind, chosen = tplData.chosen[kind] || "";
     const own = tplData.list.filter(v => v.kind === kind);
-    card.querySelector(".tplselect").innerHTML = `<option value="">${t("tpl_auto")}</option>` +
+    card.querySelector(".tplselect").innerHTML = `<button><selectedcontent></selectedcontent></button><option value="">${t("tpl_auto")}</option>` +
       own.map(v => `<option value="${esc(v.rel)}" ${v.rel === chosen ? "selected" : ""}>${v.check.ok ? "✓" : "✗"} ${esc(v.rel)}</option>`).join("");
     card.querySelector(".tpllayouts").innerHTML = tplData.layouts.map(k => `<button data-layout="${k}">${esc(t("layout_" + k))}</button>`).join(" ");
     showTemplate(card);

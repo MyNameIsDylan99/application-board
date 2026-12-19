@@ -772,6 +772,8 @@ function applySettings() {
   for (const v of Object.keys(fonts)) root.style.removeProperty(v);
   for (const [v, f] of Object.entries(fonts)) if (f) root.style.setProperty(v, `"${f}", ${getComputedStyle(root).getPropertyValue(v)}`);
   $("#sFontUi").value = S.font_ui || ""; $("#sFontMono").value = S.font_mono || ""; $("#sFontSys").checked = !!S.font_system;
+  $("#sAnim").checked = S.animations !== false;
+  setTimeout(() => root.classList.toggle("noanim", S.animations === false), 300);  // later: nothing animates while the app loads
   try { localStorage.setItem("rv-theme", S.theme); localStorage.setItem("rv-accent", S.accent || ""); localStorage.setItem("rv-fonts", JSON.stringify(fonts)); } catch {}
   for (const cm of [ed, fb, ...(typeof prEd !== "undefined" ? [prEd] : [])]) {
     cm.setOption("keyMap", S.vim ? "vim" : "default");
@@ -893,6 +895,43 @@ for (const [id, key] of [["#sFontUi", "font_ui"], ["#sFontMono", "font_mono"]]) 
 }
 document.addEventListener("mousedown", e => { for (const l of $$(".flist")) if (!l.parentElement.contains(e.target)) l.hidden = true; });
 $("#rFontSys").hidden = !window.queryLocalFonts;  // Chromium only
+$("#sAnim").onchange = e => setSetting({animations: e.target.checked});
+
+// ---------- Glide: in a tab row (rail, settings and profile navigation, button groups) the highlight slides to the new tab ----------
+// A copy of the new tab's own highlight (colour, radius, shadow, border: every theme keeps its look) runs from the old tab to it.
+const GLIDE = ".railbtn, #snav button, #prnav button, .seg > button";
+new MutationObserver(muts => {
+  const off = new Map(), on = new Map();
+  for (const m of muts) {
+    const el = m.target, was = /(^|\s)on(\s|$)/.test(m.oldValue || ""), is = el.classList.contains("on");
+    if (was !== is && el.matches(GLIDE)) (is ? on : off).set(el.parentElement.closest("#rail, #snav, #prnav, .seg"), el);
+  }
+  for (const [box, to] of on) if (box && off.has(box)) glide(box, off.get(box), to);
+}).observe(document.body, {subtree: true, attributes: true, attributeFilter: ["class"], attributeOldValue: true});
+function glide(box, from, to) {
+  if (document.documentElement.classList.contains("noanim") || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const a = from.getBoundingClientRect(), b = to.getBoundingClientRect(), r = box.getBoundingClientRect();
+  if (!a.width || !b.width || !from.isConnected) return;
+  box._glideEnd?.();
+  to.style.transition = "none";  // read the tab's final highlight, not the start of its own fade
+  const cs = getComputedStyle(to), g = document.createElement("i");
+  g.className = "glide";
+  Object.assign(g.style, {left: b.left - r.left - box.clientLeft + box.scrollLeft + "px", top: b.top - r.top - box.clientTop + box.scrollTop + "px",
+    width: b.width + "px", height: b.height + "px", backgroundColor: cs.backgroundColor, backgroundImage: cs.backgroundImage,
+    borderRadius: cs.borderRadius, boxShadow: cs.boxShadow, border: cs.border});
+  const pos = box.style.position;
+  if (getComputedStyle(box).position === "static") box.style.position = "relative";
+  box.classList.add("gliding"); box.append(g);
+  const anim = g.animate([{transform: `translate(${a.left - b.left}px, ${a.top - b.top}px)`, width: a.width + "px", height: a.height + "px"}, {transform: "none"}],
+    {duration: 240, easing: "cubic-bezier(.3,.7,.2,1)"});
+  box._glideEnd = () => {
+    box._glideEnd = null; anim.cancel();
+    box.classList.remove("gliding"); box.style.position = pos; g.remove();
+    requestAnimationFrame(() => to.style.transition = "");  // the tab's own highlight appears at once, without fading in
+  };
+  anim.onfinish = box._glideEnd;
+}
+
 $("#sFontSys").onchange = async e => {
   if (!await setSetting({font_system: e.target.checked})) return;
   await loadSysFonts();

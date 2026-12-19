@@ -31,7 +31,7 @@ const I18N = {
     // Einstellungen
     s_back: "Zurück zur Übersicht", s_folder: "Ordner", s_folder_hint: "Datenordner (enthält applications/ oder, in älteren Ordnern, Bewerbungen/)",
     s_apply: "Übernehmen", s_browse: "Durchsuchen", s_up: "Nach oben", s_use: "Diesen Ordner nehmen", s_folder_ok: "Ordner übernommen",
-    s_font_ui: "Schrift der Oberfläche", s_font_mono: "Schrift im Editor und für Code", s_font_default: "Standard des Themes", s_fonts_load: "Installierte Schriften vorschlagen", s_fonts_builtin: "Mitgeliefert", s_fonts_system: "Systemschriften", s_fonts_found: "Schriften gefunden", s_font_hint: "Name einer installierten Schrift, z. B. Fira Code oder Ubuntu. Leer heisst: Schrift des Themes.",
+    s_anim: "Animationen", s_font_ui: "Schrift der Oberfläche", s_font_mono: "Schrift im Editor und für Code", s_font_default: "Standard des Themes", s_fonts_load: "Installierte Schriften vorschlagen", s_fonts_builtin: "Mitgeliefert", s_fonts_system: "Systemschriften", s_fonts_found: "Schriften gefunden", s_font_hint: "Name einer installierten Schrift, z. B. Fira Code oder Ubuntu. Leer heisst: Schrift des Themes.",
     s_look: "Darstellung", s_theme: "Theme", th_system: "System", th_light: "Hell", th_dark: "Dunkel", th_more: "Weitere Themes", s_accent: "Akzentfarbe",
     s_lang: "Sprache", s_vim: "Vim-Modus", s_vim_hint: "Aus: normale Tastatur im Editor, Liste mit Pfeiltasten",
     s_model: "Modell für Feedback umsetzen", m_default: "Standard (kein --model)",
@@ -196,7 +196,7 @@ const I18N = {
     undone: "Old text restored", no_diff: "No change to show",
     s_back: "Back to overview", s_folder: "Folder", s_folder_hint: "Data folder (contains applications/, or Bewerbungen/ in older folders)",
     s_apply: "Apply", s_browse: "Browse", s_up: "Up", s_use: "Use this folder", s_folder_ok: "Folder applied",
-    s_font_ui: "Interface font", s_font_mono: "Font in the editor and for code", s_font_default: "Theme default", s_fonts_load: "Suggest installed fonts", s_fonts_builtin: "Built in", s_fonts_system: "System fonts", s_fonts_found: "fonts found", s_font_hint: "Name of an installed font, e.g. Fira Code or Ubuntu. Empty means: the theme's font.",
+    s_anim: "Animations", s_font_ui: "Interface font", s_font_mono: "Font in the editor and for code", s_font_default: "Theme default", s_fonts_load: "Suggest installed fonts", s_fonts_builtin: "Built in", s_fonts_system: "System fonts", s_fonts_found: "fonts found", s_font_hint: "Name of an installed font, e.g. Fira Code or Ubuntu. Empty means: the theme's font.",
     s_look: "Appearance", s_theme: "Theme", th_system: "System", th_light: "Light", th_dark: "Dark", th_more: "More themes", s_accent: "Accent colour",
     s_lang: "Language", s_vim: "Vim mode", s_vim_hint: "Off: normal keyboard in the editor, list with arrow keys",
     s_model: "Model for applying feedback", m_default: "Default (no --model)",
