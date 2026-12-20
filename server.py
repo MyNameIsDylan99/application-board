@@ -48,7 +48,7 @@ import templates
 import thunderbird
 import userprofile
 
-VERSION = "0.8.0"
+VERSION = "0.8.1"
 PORT = 8765  # set from the command line; needed for the sign-in address of jobs.express
 DIR = Path(__file__).resolve().parent
 SETTINGS = storage.config_file("settings.json")

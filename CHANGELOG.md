@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.8.1
 
+- Application list: a search button (magnifier) in the list header opens the filter, which so far only `/` opened. The filter also matches the status (e.g. „Gesendet“/„sent“), besides company and title.
 - Small animations: in the side rail, the settings and profile navigation and every button group the highlight slides to the new tab (in each theme's own look); views and settings sections fade in, the … menu, dropdowns and the key hint pop in. Settings → Appearance → Animations turns them off; with the system's reduced motion they stay off.
 - Fixed: with the side panel open, a long template path (Profile → Templates) ran out on the right. A dropdown no longer grows past its box, the template choice shortens a long path with …
 - Claude Code as AI: ratings, checks and other one-shot answers run as a plain completion (own system prompt, no tools, MCP servers, skills, project settings or CLAUDE.md files). Same model and effort level, about 80% fewer tokens per rating (about 55k down to about 10k).

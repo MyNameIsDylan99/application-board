@@ -153,7 +153,7 @@ async function waitJob(kind, key, every = 2000) {
 }
 // a toast with "Cancel" while a job runs; returns the function that removes it
 const runningToast = (text, kind, key) => { const d = toast(text, false, {label: t("cancel"), fn: () => cancelJob(kind, key)}); return () => d.remove(); };
-const match = i => !filter || (i.company + " " + (i.title || i.file)).toLowerCase().includes(filter);
+const match = i => !filter || [i.company, i.title || i.file, t("st_" + i.status)].join(" ").toLowerCase().includes(filter);
 let sortScore = false;
 try { sortScore = ["score", "wertung"].includes(localStorage.getItem("rv-sort")); } catch {}
 const byScore = (a, b) => (b.score ?? 0) - (a.score ?? 0);  // without a score to the end, otherwise stable (company)
@@ -1035,6 +1035,7 @@ search.onkeydown = e => {
   if (e.key === "Escape") { e.preventDefault(); search.value = ""; search.oninput(); search.classList.remove("on"); focusList(); }
 };
 function openSearch() { ensureVisible("list"); search.classList.add("on"); search.focus(); search.select(); }
+$("#bSearch").onclick = () => search.classList.contains("on") && !search.value ? (search.classList.remove("on"), focusList()) : openSearch();
 
 // ---------- Buttons and keys ----------
 $("#bPrev").onclick = () => togglePanel("preview");

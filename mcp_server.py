@@ -19,7 +19,7 @@ import pipeline
 import storage
 import userprofile
 
-VERSION = "0.8.0"
+VERSION = "0.8.1"
 LETTER = re.compile(r"^(applications/[^/]+/letter|Bewerbungen/[^/]+/Bewerbungsschreiben)[^/]*\.md$")  # English or German layout
 
 
