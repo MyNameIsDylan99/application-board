@@ -933,7 +933,7 @@ def server_tests(tmp):
         a.call("/api/apply", {"path": de})
         switch, same = a.call("/api/settings", {"root": str(other)}), a.call("/api/settings", {"root": str(data)})
         new = a.call("/api/setup", {"mode": "new", "path": str(tmp / "robust" / "fresh"), "name": "N", "email": "n@example.com"})
-        check("no other data folder during a job", switch.get("_status") == new.get("_status") == 409 and same.get("root") == str(data) and not (tmp / "robust" / "fresh").exists(), (switch, new))
+        check("no other data folder during a job", switch.get("_status") == new.get("_status") == 409 and Path(same.get("root", "")).resolve() == data.resolve() and not (tmp / "robust" / "fresh").exists(), (switch, new))
         time.sleep(0.5)
         (data / de).write_text("my own edit", "utf-8")
         a.call("/api/cancel", {"kind": "feedback", "key": de})
@@ -1102,15 +1102,28 @@ def mcp_tests(data):
     check("MCP: no path outside the letters", out[5]["result"]["isError"] is True, out[5])
 
 
-def ui_tests(port, env):
+def ui_tests(env):
     print("UI")
     node, chromium = shutil.which("node"), next((shutil.which(c) for c in ("chromium", "chromium-browser", "google-chrome") if shutil.which(c)), None)
     if not node or not chromium:
         print("  skip (node or chromium missing)")
         return
-    server = subprocess.Popen([sys.executable, str(APP / "server.py"), str(port)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    with socket.socket() as s:  # a new port: the one of the API test may be taken again by now
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    log = tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace")
+    server = subprocess.Popen([sys.executable, "-u", str(APP / "server.py"), str(port)], env=env, stdout=log, stderr=log)
     try:
-        time.sleep(1.5)
+        for _ in range(120):
+            try:
+                Api(port).call("/api/settings")
+                break
+            except OSError:
+                time.sleep(0.25)
+        else:
+            log.seek(0)
+            check("the board starts for the browser test", False, log.read()[-1500:])
+            return
         r = subprocess.run([node, str(APP / "tests" / "ui_smoke.mjs"), str(port), chromium], capture_output=True, text=True, timeout=360)
         print(r.stdout.rstrip())
         check("browser test", r.returncode == 0, r.stderr[-800:])
@@ -1129,7 +1142,7 @@ if __name__ == "__main__":
     server_tests(tmp)
     upgrade_tests(tmp)
     if "--ui" in sys.argv:
-        ui_tests(port, env)
+        ui_tests(env)
     if "--keep" in sys.argv:
         print("kept:", tmp)
     else:
