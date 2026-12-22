@@ -51,7 +51,11 @@ from __future__ import annotations
 
 import argparse
 import glob
+import hashlib
+import os
 import re
+import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -115,13 +119,17 @@ def set_paragraph_text(p, text: str) -> None:
     """Replace the text of a paragraph's runs. Assumes the paragraph carries its
     visible text in a single run (true for every template seen so far); if there
     are several, the first keeps the new text and the rest are emptied so no
-    formatting is lost and no stray text survives."""
+    formatting is lost and no stray text survives. An empty paragraph has no run
+    at all: it gets one, formatted like its paragraph mark."""
     runs = find_elements(p, "r")
     t_nodes = []
     for r in runs:
         t_nodes.extend(direct_children(r, "t"))
     if not t_nodes:
-        raise ValueError("Paragraph without <w:t>, cannot set text: " + p.toxml()[:200])
+        run = p.appendChild(p.ownerDocument.createElementNS(WORDML_NS, w("r")))
+        for rpr in [x for ppr in direct_children(p, "pPr") for x in direct_children(ppr, "rPr")]:
+            run.appendChild(rpr.cloneNode(deep=True))
+        t_nodes = [run.appendChild(p.ownerDocument.createElementNS(WORDML_NS, w("t")))]
     first, *rest = t_nodes
     if first.firstChild is not None:
         first.firstChild.data = text
@@ -224,6 +232,10 @@ def find_cells(dom) -> dict:
 SUBJECT_RE = re.compile(r"^(Bewerbung|Application)\b")
 
 
+class NoDateError(ValueError):
+    """The block where the date line belongs holds something else: args[0]."""
+
+
 def parse_letter_markdown(md_text: str) -> dict:
     """Splits the letter section ("# Bewerbungsschreiben" or "# Cover Letter") into recipient block,
     date, optional bold subject line ("**Bewerbung als ...**"), salutation, body paragraphs and closing."""
@@ -243,6 +255,8 @@ def parse_letter_markdown(md_text: str) -> dict:
     recipient_lines = blocks[i].split("\n")
     i += 1
     date_line = blocks[i].strip()
+    if date_line.startswith("**") or not re.search(r"\b20\d\d\b|\b\d{1,2}\.\s*\d{1,2}\.", date_line):  # e.g. the sender block was deleted
+        raise NoDateError(date_line)
     i += 1
     subject = ""
     if blocks[i].startswith("**") and blocks[i].endswith("**"):
@@ -290,14 +304,27 @@ def rezip(src_dir: Path, out_path: Path) -> None:
                 zf.write(path, path.relative_to(src_dir))
 
 
-def latest_template(repo_root: Path, exclude_dir: Path, prefix: str) -> Path:
+def put(root: Path, new: Path, out: Path) -> None:
+    """Copies a new docx into place. A file there that the board did not write exactly like this (edited in Word) goes to
+    the backups first; written.txt there has the hash of every docx the board wrote, so its own files need no backup."""
+    backups = layout.get(root).backups
+    backups.mkdir(parents=True, exist_ok=True)
+    written = backups / "written.txt"
+    if out.exists() and hashlib.sha256(out.read_bytes()).hexdigest() not in (written.read_text("utf-8").split() if written.is_file() else []):
+        print(f"Backup: {storage.backup(backups, out).relative_to(root).as_posix()}")  # finalizing.py reads this line
+    with written.open("a", encoding="utf-8") as f:
+        f.write(hashlib.sha256(new.read_bytes()).hexdigest() + "\n")
+    shutil.copyfile(new, out)
+
+
+def latest_template(repo_root: Path, exclude_dir: Path, pattern: str) -> Path:
     candidates = [
         Path(p)
-        for p in glob.glob(str(layout.get(repo_root).apps / "*" / f"{prefix}*.docx"))
+        for p in glob.glob(str(layout.get(repo_root).apps / "*" / f"{pattern}.docx"))
         if Path(p).parent.resolve() != exclude_dir.resolve()
     ]
     if not candidates:
-        raise ValueError(f"No existing {prefix}*.docx found as template")
+        raise ValueError(f"No existing {pattern}.docx found as template")
     return max(candidates, key=lambda p: p.stat().st_mtime)
 
 
@@ -413,18 +440,30 @@ def build_docx(template: Path, letter: dict, work_dir: Path, out_docx: Path) -> 
     rezip(unpacked, out_docx)
 
 
-def convert_to_pdf(docx_path: Path, out_dir: Path) -> Path:
+def convert_to_pdf(docx_path: Path, out_dir: Path, timeout: float = 120) -> Path:
     # own profile, otherwise soffice does nothing while LibreOffice is already open
     soffice = storage.tool("soffice")
     if not soffice:
         raise RuntimeError("LibreOffice (soffice) not found; install it or set APPLICATION_BOARD_SOFFICE to its path")
-    with tempfile.TemporaryDirectory(prefix="finalize_lo_") as profile:
-        subprocess.run(
+    # two conversions must fit into the 300 s of finalizing.py, which would only kill this script and not soffice
+    with tempfile.TemporaryDirectory(prefix="finalize_lo_", ignore_cleanup_errors=True) as profile:
+        proc = subprocess.Popen(
             [soffice, f"-env:UserInstallation={Path(profile).as_uri()}", "--headless",
              "--convert-to", "pdf", "--outdir", str(out_dir), str(docx_path)],
-            check=True,
-            capture_output=True,
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            start_new_session=True,  # soffice starts further processes: its own group, so all of them can be stopped
         )
+        try:
+            code = proc.wait(timeout)
+        except subprocess.TimeoutExpired:
+            if sys.platform == "win32":
+                subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True)
+            else:
+                os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait(10)
+            raise RuntimeError(f"LibreOffice did not finish within {timeout:g} seconds: {docx_path.name}") from None
+    if code:
+        raise RuntimeError(f"LibreOffice failed with exit code {code}: {docx_path.name}")
     pdf_path = out_dir / (docx_path.stem + ".pdf")
     if not pdf_path.exists():
         raise RuntimeError(f"PDF export failed, expected: {pdf_path}")
@@ -461,23 +500,25 @@ def main() -> None:
         sys.exit(f"{args.md} is not a {lay.letter}*.md in {company_dir}")
 
     letter = parse_letter_markdown(md_path.read_text(encoding="utf-8"))
-    cl_template = Path(args.cl_template).resolve() if args.cl_template else latest_template(root, company_dir, userprofile.prefix(prof, "cover_letter"))
+    cl_template = Path(args.cl_template).resolve() if args.cl_template else latest_template(root, company_dir, userprofile.pattern(prof, "cover_letter"))
     out_dir = Path(args.out_dir).resolve() if args.out_dir else company_dir
     out_dir.mkdir(parents=True, exist_ok=True)
     out_cl_docx = out_dir / (userprofile.file_name(prof, "cover_letter", args.company_short, args.mmyy) + ".docx")
 
     with tempfile.TemporaryDirectory(prefix="finalize_cl_") as tmp:
-        build_docx(cl_template, letter, Path(tmp), out_cl_docx)
+        build_docx(cl_template, letter, Path(tmp), Path(tmp) / "new.docx")
+        put(root, Path(tmp) / "new.docx", out_cl_docx)
     cl_pdf = convert_to_pdf(out_cl_docx, out_dir)
     print(f"CL template: {cl_template}")
     print(f"CL docx:     {out_cl_docx}")
     print(f"CL pdf:      {cl_pdf}")
 
     if not args.skip_cv:
-        cv_template = Path(args.cv_template).resolve() if args.cv_template else latest_template(root, company_dir, userprofile.prefix(prof, "cv"))
+        cv_template = Path(args.cv_template).resolve() if args.cv_template else latest_template(root, company_dir, userprofile.pattern(prof, "cv"))
         out_cv_docx = out_dir / (userprofile.file_name(prof, "cv", args.company_short, args.mmyy) + ".docx")
         with tempfile.TemporaryDirectory(prefix="finalize_cv_") as tmp:
-            build_cv(cv_template, args.cv_title, Path(tmp), out_cv_docx)
+            build_cv(cv_template, args.cv_title, Path(tmp), Path(tmp) / "new.docx")
+            put(root, Path(tmp) / "new.docx", out_cv_docx)
         cv_pdf = convert_to_pdf(out_cv_docx, out_dir)
         print(f"CV template: {cv_template}")
         print(f"CV docx:     {out_cv_docx}")

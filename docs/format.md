@@ -158,7 +158,7 @@ backslash before lines in your text that would otherwise count as structure (`\#
 | `applications/_review/state.json` | per letter: `status` (`open`, `final`, `sent`, `archived`), `phase` (`sent`, `no_reply`, `replied`, `interview`, `offer`, `rejected`), `feedback`, `answer`, `since`, `files`, `hints`, `claude_session` |
 | `applications/_review/feedback_log.jsonl` | one line per feedback round |
 | `applications/_review/learnings_state.json` | up to which round the learnings were evaluated |
-| `applications/_review/backups/` | versions of letters and profile files, shown under "Earlier versions" |
+| `applications/_review/backups/` | versions of letters (shown under "Earlier versions"), profile files and memories, and Word files you edited before finalizing replaced them; `written.txt` lists the hashes of the Word files the board wrote itself |
 | `applications/_jobsearch/search.json` | job search settings: fields with search terms, places, `sources` (id of the catalogue in `sources.py`: on or off), `custom_sources`, `companies` ... |
 | `applications/_jobsearch/history.jsonl` | every job shown so far, to mark new ones; links without tracking parameters |
 | `applications/_jobsearch/ratings.json` | rating per posting link, also of rejected jobs, so that no job is rated twice; rated again when the search profile, the grading scale, the region, the writing rules or the language change. The newest 3000; deleting it is safe |

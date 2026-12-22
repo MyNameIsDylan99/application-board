@@ -25,6 +25,10 @@ SolidCompression=yes
 Name: "en"; MessagesFile: "compiler:Default.isl"
 Name: "de"; MessagesFile: "compiler:Languages\German.isl"
 
+[CustomMessages]
+en.CloseClaude=Another program is using Application Board, probably Claude Desktop (MCP). Please quit it completely, then try again.
+de.CloseClaude=Ein anderes Programm verwendet Application Board, wahrscheinlich Claude Desktop (MCP). Beende es ganz und versuche es dann nochmals.
+
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"
 
@@ -55,8 +59,13 @@ Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\app\server.py"" --qui
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Code: Integer;
+  Python: String;
 begin
   if FileExists(ExpandConstant('{app}\app\server.py')) then
     Exec(ExpandConstant('{app}\python\pythonw.exe'), ExpandConstant('"{app}\app\server.py" --quit'), '', SW_HIDE, ewWaitUntilTerminated, Code);
   Result := '';
+  { python.exe runs the MCP server for Claude. Windows can rename a running program but not delete it, and [InstallDelete] removes this one anyway }
+  Python := ExpandConstant('{app}\python\python.exe');
+  if FileExists(Python) and not DeleteFile(Python) then
+    Result := CustomMessage('CloseClaude');
 end;

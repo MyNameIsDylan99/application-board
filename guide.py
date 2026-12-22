@@ -69,7 +69,7 @@ def state(root, runs=0, jx_connected=False):
     """What the AI needs to know about the setup, as text."""
     p = userprofile.load(root)
     details = {k: p.get(k, "") for k in DETAIL_FIELDS}
-    files = {k: userprofile.text(root, p, k, 4000) for k in FILE_KEYS}
+    files = {k: userprofile.text(root, p, k) for k in FILE_KEYS}
     docs = documents.listing(root, p)
     cfg = jobsearch.load_config(root)
     search = {k: cfg.get(k) for k in SEARCH_KEYS if k != "sources"}
@@ -175,6 +175,8 @@ if __name__ == "__main__":  # self-test without network
     assert g["actions"][2]["values"] == {"fields": [{"name": "Games", "terms": ["Unity"], "on": True}], "radius_km": 30, "remote": True}
     assert parse("Just text, no actions.", r) == {"text": "Just text, no actions.", "actions": []}
     assert parse("x\n===ACTIONS===\nnot json\n===END===", r)["actions"] == []
+    (r / "profile" / "profile.md").write_text("# Profile\n" + "Fact. " * 1500 + "LAST FACT", "utf-8")
+    assert "LAST FACT" in state(r)  # uncut: a proposal replaces the whole file
     assert "Search profile" in state(r) and len(clean_messages([{"role": "user", "text": "a"}] * 50)) == MAX_MESSAGES
     g = reply({"type": "cli", "cmd": "echo Hello", "name": "Echo"}, r, [{"role": "user", "text": "hi"}], "en")
     assert g["text"].startswith("Hello"), g

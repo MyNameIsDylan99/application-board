@@ -129,6 +129,16 @@ def _load_photo(root, p, layout, height_cm):
     return _photo(int(cy * w / h), cy), data
 
 
+def _free(root, base):
+    """Path for a new template: base.docx, or base_2.docx, base_3.docx ... An existing one may have been edited in Word."""
+    d = data_layout.get(root).templates
+    d.mkdir(parents=True, exist_ok=True)
+    p, n = d / f"{base}.docx", 2
+    while p.exists():
+        p, n = d / f"{base}_{n}.docx", n + 1
+    return p
+
+
 def _docx(root, target, body, photo_data):
     """Writes body (w:body content without sectPr) as an A4 docx. Returns the path relative to the data folder."""
     body = (f'<w:body>{body}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/>'
@@ -185,7 +195,7 @@ def cover_letter(root, layout="modern", target=None, ui="de"):
     gap = '<w:p><w:pPr><w:spacing w:after="360"/></w:pPr></w:p>'
     # date and letter as two rows of the SAME table: finalize.py finds the date as the single-cell row right above the letter
     text = _table([_cell(width, date_line, top=True), _cell(width, letter, top=True)], [width])
-    return _docx(root, Path(target) if target else data_layout.get(root).templates / f"{ph['file_cl']}_{layout}.docx", header + gap + text, photo_data)
+    return _docx(root, Path(target) if target else _free(root, f"{ph['file_cl']}_{layout}"), header + gap + text, photo_data)
 
 
 # ---------- CV from the CV content (profile/cv.md) ----------
@@ -271,7 +281,7 @@ def cv(root, layout="modern", target=None, ui="de"):
             rows.append(_cell(1900, _para(_run(e["period"], font=font, size=9, color="555555"), 0), top=True) + _cell(7738, right + spacer, top=True))
         if rows:
             parts.append(_table(rows, [1900, 7738]))
-    return _docx(root, Path(target) if target else data_layout.get(root).templates / f"{ph['file_cv']}_{layout}.docx", "".join(parts), photo_data)
+    return _docx(root, Path(target) if target else _free(root, f"{ph['file_cv']}_{layout}"), "".join(parts), photo_data)
 
 
 def check(root, rel, kind, ui="de"):
@@ -321,12 +331,7 @@ def upload(root, kind, name, data, ui="de"):
         raise ValueError("Not a valid Word file (.docx)")
     ph = PLACEHOLDERS.get(ui, PLACEHOLDERS["en"])
     stem = re.sub(r"[^\w-]+", "_", Path(name).stem).strip("_")[:50] or "Template"
-    d = data_layout.get(root).templates
-    d.mkdir(parents=True, exist_ok=True)
-    base = f"{ph['file_cl'] if kind == 'cover_letter' else ph['file_cv']}_{stem}"
-    p, n = d / f"{base}.docx", 2
-    while p.exists():
-        p, n = d / f"{base}_{n}.docx", n + 1
+    p = _free(root, f"{ph['file_cl'] if kind == 'cover_letter' else ph['file_cv']}_{stem}")
     p.write_bytes(data)
     return p.relative_to(root).as_posix()
 
@@ -353,13 +358,16 @@ def listing(root):
     for f in sorted(lay.templates.glob("*.docx")) if lay.templates.is_dir() else []:
         out.append({"rel": f.relative_to(root).as_posix(), "kind": "cv" if f.name.lower().startswith(("lebenslauf", "cv")) else "cover_letter", "source": "templates"})
     for kind in ("cover_letter", "cv"):
-        for f in sorted(lay.apps.glob(f"*/{userprofile.prefix(p, kind)}*.docx"), key=lambda x: x.stat().st_mtime, reverse=True)[:6]:
+        for f in sorted(lay.apps.glob(f"*/{userprofile.pattern(p, kind)}.docx"), key=lambda x: x.stat().st_mtime, reverse=True)[:6]:
             out.append({"rel": f.relative_to(root).as_posix(), "kind": kind, "source": "application"})
     return out
 
 
 if __name__ == "__main__":  # self-test: generate, check, fill with finalize
     import json
+    import os
+    import subprocess
+    import time
     r = Path(tempfile.mkdtemp())
     (r / "applications" / "Testcompany").mkdir(parents=True)
     (r / "pf.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\rIHDR" + struct.pack(">II", 300, 400) + b"\x08\x02\x00\x00\x00" + b"\x00" * 40)
@@ -384,7 +392,37 @@ if __name__ == "__main__":  # self-test: generate, check, fill with finalize
             ph = PLACEHOLDERS[ui]
             assert ph["body"] not in text and ph["recipient"][0] not in text and ph["date"] not in text, (ui, lay)
             assert any(ok and s == _m(ui, "date_row") for ok, s in res["points"]), (lay, res)
-    assert Path(cover_letter(r, "modern", ui="en")).name == "CoverLetter_modern.docx"
+    (r / rel).write_bytes(b"edited in Word")
+    assert Path(cover_letter(r, "classic", ui="en")).name == "CoverLetter_classic_2.docx" and (r / rel).read_bytes() == b"edited in Word"
+    # an own template with an empty paragraph before the closing: it is filled, with the format of its paragraph mark
+    rel = cover_letter(r, "modern", ui="en")
+    dom = parseString(zipfile.ZipFile(r / rel).read("word/document.xml"))
+    closing = finalize.direct_children(finalize.find_cells(dom)["body_cell"], "p")[-2]
+    empty = parseString(f'<w:p xmlns:w="{W}"><w:pPr><w:rPr><w:i/></w:rPr></w:pPr></w:p>').documentElement
+    closing.parentNode.insertBefore(dom.importNode(empty, True), closing)
+    _docx(r, r / rel, dom.documentElement.firstChild.toxml().removeprefix("<w:body>").removesuffix("</w:body>"), None)
+    with tempfile.TemporaryDirectory() as tmp:
+        finalize.build_docx(r / rel, letter, Path(tmp), out)
+    dom = parseString(zipfile.ZipFile(out).read("word/document.xml"))
+    paras = finalize.direct_children(finalize.find_cells(dom)["body_cell"], "p")
+    assert [finalize.paragraph_text(x) for x in paras][2:] == ["Absatz eins.", "Absatz zwei.", "Freundliche Gruesse", "Zoe Muster"], paras
+    assert "<w:rPr><w:i/></w:rPr><w:t" in paras[3].toxml(), paras[3].toxml()
+    # a hanging LibreOffice is stopped with everything it started
+    if os.name != "nt":
+        fake = r / "soffice"
+        fake.write_text(f"#!/bin/sh\necho \"$1\" > {r}/profile.txt\nsleep 60 &\necho $! > {r}/pid\nwait\n")
+        fake.chmod(0o755)
+        os.environ["APPLICATION_BOARD_SOFFICE"] = str(fake)
+        try:
+            finalize.convert_to_pdf(out, r, timeout=1)
+            raise AssertionError("must time out")
+        except RuntimeError as e:
+            assert "did not finish" in str(e), e
+        del os.environ["APPLICATION_BOARD_SOFFICE"]
+        time.sleep(0.2)
+        state = subprocess.run(["ps", "-o", "stat=", "-p", (r / "pid").read_text().strip()], capture_output=True, text=True).stdout.strip()
+        assert not state or state.startswith("Z"), "child of soffice still running"
+        assert not Path((r / "profile.txt").read_text().strip().split("file://")[1]).exists()
     (r / "profile").mkdir(exist_ok=True)
     (r / "profile" / "cv.md").write_text("# Software Engineer\nShort profile with **bold**.\n\n## Experience\n### 2024 to date | Developer | ACME AG, Bern\n- Built **X**\n- Y\n\n"
                                                  "## Education\n### 2020 to 2024 | BSc Computer Science | Uni Bern\n\n## Skills\n- **Languages:** Python, C#\n", "utf-8")

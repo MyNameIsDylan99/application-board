@@ -791,7 +791,7 @@ def pdf_current(p, entry):
         return cl.is_file() and cl.stat().st_mtime >= p.stat().st_mtime
     if len(list(p.parent.glob(f"{LAY.letter}*.md"))) > 1:
         return False
-    return any(c.stat().st_mtime >= p.stat().st_mtime for c in p.parent.glob(userprofile.prefix(userprofile.load(ROOT), "cover_letter") + "*.pdf"))
+    return any(c.stat().st_mtime >= p.stat().st_mtime for c in p.parent.glob(userprofile.pattern(userprofile.load(ROOT), "cover_letter") + ".pdf"))
 
 
 def letters():
@@ -1460,7 +1460,7 @@ def post_learnings(q, body):
 
 
 def post_learnings_write(q, body):
-    files = learnings.write(memory_dir(), body.get("entries", []))
+    files = learnings.write(memory_dir(), body.get("entries", []), LAY.backups)
     if body.get("until"):
         learnings.set_evaluated_until(ROOT, str(body["until"]))
     return {"files": files}

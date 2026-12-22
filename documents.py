@@ -65,8 +65,8 @@ def listing(root, prof):
 
 
 def _cache(root, p):
-    st = p.stat()
-    key = hashlib.sha1(f"{p}|{st.st_size}|{st.st_mtime_ns}".encode()).hexdigest()[:20]
+    st = p.stat()  # the 2: texts cached by older versions may be empty or without umlauts
+    key = hashlib.sha1(f"2|{p}|{st.st_size}|{st.st_mtime_ns}".encode()).hexdigest()[:20]
     return layout.get(root).textcache / f"{key}.txt"
 
 
@@ -106,6 +106,14 @@ def json_text(obj, depth=0):
     return f"{pad}{obj}"
 
 
+def _plain(p):
+    """A text file as UTF-8 (with or without BOM), otherwise as Windows-1252."""
+    try:
+        return p.read_text("utf-8-sig")
+    except UnicodeDecodeError:
+        return p.read_text("cp1252", "replace")
+
+
 def text(root, p):
     """Text of a file, from the cache or freshly extracted. Empty when nothing is readable."""
     p = Path(p)
@@ -121,13 +129,13 @@ def text(root, p):
         elif kind == ".odt":
             t = _xml_text(zipfile.ZipFile(p).read("content.xml").decode("utf-8", "ignore"))
         elif kind in (".txt", ".md"):
-            t = p.read_text("utf-8", "ignore")
+            t = _plain(p)
         elif kind == ".zip":
             t = linkedin_text(zipfile.ZipFile(p))
         elif kind == ".json":
-            t = json_text(json.loads(p.read_text("utf-8", "ignore")))
+            t = json_text(json.loads(_plain(p)))
     except (OSError, zipfile.BadZipFile, KeyError, subprocess.SubprocessError, ValueError):
-        t = ""
+        return ""  # not cached: pdftotext may be installed later
     t = re.sub(r"[ \t]+\n", "\n", re.sub(r"\n{3,}", "\n\n", t)).strip()
     c.parent.mkdir(parents=True, exist_ok=True)
     c.write_text(t, "utf-8")
@@ -186,6 +194,18 @@ if __name__ == "__main__":  # self-test
     (r / "cv.json").write_text(json.dumps({"basics": {"name": "Zoë", "email": ""}, "skills": [{"name": "C#", "keywords": ["Unity"]}]}), "utf-8")
     assert text(r, r / "li.zip") == "## Positions\n- Company Name: Acme | Title: Developer | Started On: Jan 2024", text(r, r / "li.zip")
     assert text(r, r / "cv.json") == "basics:\n  name: Zoë\nskills:\n  name: C#\n  keywords:\n    - Unity", text(r, r / "cv.json")
+    (r / "bom.json").write_text('{"name": "Zoë"}', "utf-8-sig")
+    (r / "win.txt").write_bytes("Müller, Zürich".encode("cp1252"))
+    assert text(r, r / "bom.json") == "name: Zoë" and text(r, r / "win.txt") == "Müller, Zürich", text(r, r / "win.txt")
+    (r / "win.txt").write_text("changed", "utf-8")
+    assert text(r, r / "win.txt") == "changed"  # the cache notices a changed file
+    (r / "a.pdf").write_bytes(b"x")
+    run = subprocess.run
+    subprocess.run = lambda *a, **k: run(["/no/such/pdftotext"])  # Poppler missing, then installed
+    assert text(r, r / "a.pdf") == ""
+    subprocess.run = lambda *a, **k: subprocess.CompletedProcess(a, 0, "My CV")
+    assert text(r, r / "a.pdf") == "My CV"
+    subprocess.run = run
     (r / "Cert").mkdir()
     (r / "Cert" / "a.txt").write_text("Grade 5.5 in maths", "utf-8")
     buf = io.BytesIO()
