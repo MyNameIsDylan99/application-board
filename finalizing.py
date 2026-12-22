@@ -22,9 +22,7 @@ import layout
 import storage
 import userprofile
 
-MONTHS_DE = "Januar|Februar|März|Maerz|April|Mai|Juni|Juli|August|September|Oktober|November|Dezember"
-MONTHS_EN = "January|February|March|April|May|June|July|August|September|October|November|December"
-MONTH = rf"(?:{MONTHS_DE}|{MONTHS_EN}|(?:Jan|Feb|Mär|Mrz|Mar|Apr|Jun|Jul|Aug|Sept?|Okt|Oct|Nov|Dez|Dec)\b\.?)"
+MONTHS_DE, MONTHS_EN, MONTH = finalize.MONTHS_DE, finalize.MONTHS_EN, finalize.MONTH
 # 9. November 2026, 9 November 2026, 9th November 2026 | November 9, 2026 | 09.11.2026 | 09/11/2026 | 2026-11-09
 DATE = re.compile(rf"\b\d{{1,2}}(?:\.\s*|(?:st|nd|rd|th)?\s+){MONTH},?\s+\d{{4}}\b|\b{MONTH}\s+\d{{1,2}}(?:st|nd|rd|th)?(?:,\s*|\s+)\d{{4}}\b"
                   r"|\b\d{1,2}\.\d{1,2}\.\d{2,4}\b|\b\d{1,2}/\d{1,2}/\d{4}\b|\b\d{4}-\d{2}-\d{2}\b")
@@ -122,8 +120,10 @@ def unverified(new, sources, before=""):
     start = finalize.letter_start(new)
     letter = new[max(start, 0):]
     # whole words only (SAP is not in "disappear"); a plural s or a version number may follow (PDFs, HTML5)
-    in_src = lambda k: re.search(rf"(?<!\w){re.escape(k)}s?(?![^\W\d_])", src)
-    return [s for k, s in _facts(letter, language(new) == "en").items() if k not in known and (k[0].isdigit() or not in_src(k))][:15]
+    # or the capitals end a longer name (SQL in PostgreSQL)
+    in_src = lambda k, s: (re.search(rf"(?<!\w){re.escape(k)}s?(?![^\W\d_])", src)
+                           or re.search(rf"(?<=[a-z]){re.escape(s)}(?!\w)", sources + "\n" + before))
+    return [s for k, s in _facts(letter, language(new) == "en").items() if k not in known and (k[0].isdigit() or not in_src(k, s))][:15]
 
 
 def new_sentences(new, before):
@@ -227,7 +227,10 @@ def checks(cl_pdf, cv_pdf, letter, md_text, prof=None, ui="de"):
         hints.append(_t(ui, "pages", n=n))
     text = _pdf_text(cl_pdf)
     flat = _norm(text)
-    dates = DATE.findall(text)
+    dates = [_norm(x) for x in DATE.findall(text)]
+    for x in DATE.findall(_norm(" ".join(letter["body_paragraphs"]))):  # "since May 3, 2024" in the text is no leftover
+        if x in dates:
+            dates.remove(x)
     if len(dates) != 1:
         hints.append(_t(ui, "dates", n=len(dates), found=", ".join(dates) or _t(ui, "none")))
     d = DATE.search(letter["date_line"])
@@ -396,6 +399,9 @@ if __name__ == "__main__":  # self-test without files
             pass
     # skills hidden inside other words are not backed by the posting
     src = "disappear, enterprise, laws, PDFs, HTML5, C#/.NET"
+    assert unverified("# Cover Letter\n\nI know SQL and SAP.\n", "PostgreSQL, things disappear") == ["SAP"]
+    for line, ok in (("Bern, 9. November", 1), ("Bern, 9. Nov 26", 1), ("9/11/26", 1), ("November 9", 1), ("Maistrasse 12", 0), ("8000 Zürich", 0), ("12 Maistrasse", 0)):
+        assert bool(finalize.DATE_HINT.search(line)) == bool(ok), line
     assert unverified("# Cover Letter\n\nI know SAP, ERP, AWS, PDF, HTML and C#.\n", src) == ["SAP", "ERP", "AWS"], unverified("# Cover Letter\n\nI know SAP, ERP, AWS, PDF, HTML and C#.\n", src)
     # template choice: the letter's language first, then the newest; with every file name pattern, never a CV for a letter
     import tempfile

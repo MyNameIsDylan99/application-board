@@ -18,7 +18,7 @@ from email.message import EmailMessage
 from email.utils import format_datetime
 from pathlib import Path
 
-from thunderbird import DAYS, SKIP, TEXT_MAX, _fold, domains, html_text
+from thunderbird import DAYS, SKIP, TEXT_MAX, _fold, domains, html_text, no_links
 
 ATTACHES = False
 PREFIX = "pm:"
@@ -89,11 +89,11 @@ def index(db=None):
         for acc, mid, msgid, fname, faddr, to, subject, ms, text, is_html, folder in rows:
             local = datetime.fromtimestamp(ms / 1000, timezone.utc).astimezone()
             sender, to = _addr(fname, faddr), _to(to)
-            text = html_text(text) if is_html else text
+            text = no_links(html_text(text) if is_html else text or "")
             mails.append({"token": f"pm:{acc}:{mid}", "ts": ms / 1000, "date": local.date().isoformat(), "time": local.strftime("%H:%M"),
                           "folder": folder or "Penguin Mail", "from": sender, "to": to, "subject": subject or "",
                           "mid": f"<{msgid.strip('<>')}>" if msgid else "", "domains": domains(sender, to),
-                          "search": _fold(f"{subject} {sender} {to} {(text or '')[:TEXT_MAX]}")})
+                          "search": _fold(f"{subject} {sender} {to} {text[:TEXT_MAX]}")})
         _CACHE.update(db=db, stamp=stamp, mails=mails)
         return mails
 

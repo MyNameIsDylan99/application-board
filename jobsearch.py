@@ -179,14 +179,19 @@ def parse_job(grade, block):
         title, _, r = first.rpartition(sep)
         company, _, place = r.partition(", ")
     job = {"note": grade, "title": title.strip(), "company": company.strip(), "place": place.strip(), "new": new, "link": "", "md": rest.strip()}
-    fields = [(m, FIELD_KEYS.get(label := m.group(1).strip().lower(), label)) for m in re.finditer(r"^- \*\*(.+?):\*\*[ \t]*(.*)$", rest, re.M)]
-    for m, key in fields:
-        job[key] = m.group(2).strip()
-        if key in ("company", "place"):  # shown above the text already
-            job["md"] = job["md"].replace(m.group(0), "", 1).strip()
-    if any(key == "company" for _, key in fields):  # old files have them only in the heading; with these lines " bei " in a title or place does no harm
-        tail = next((x for s in (" bei ", " at ") if first.endswith(x := _tail(s, job["company"], job["place"]))), "")
+    fields = [(m, FIELD_KEYS.get(label := m.group(1).strip().lower(), label)) for m in re.finditer(r"^- \*\*(.+?):\*\*\s*(?!- \*\*)(.*)$", rest, re.M)]
+    # company and place lines repeat the end of the heading, so " bei " in a title or place does no harm. Lines that say
+    # something else (older files, by hand) stay text and the heading counts, unless it names no company
+    own = {key: m.group(2).strip() for m, key in fields if key in ("company", "place")}
+    tail = next((x for s in (" bei ", " at ") if own.get("company") is not None and first.endswith(x := _tail(s, own["company"], own.get("place", "")))), "")
+    if tail:
         job["title"] = first.removesuffix(tail).strip()
+    for m, key in fields:
+        if key not in own:
+            job[key] = m.group(2).strip()
+        elif tail or not sep:
+            job[key] = own[key]
+            job["md"] = job["md"].replace(m.group(0), "", 1).strip()  # shown above the text already
     m = re.match(r"\s*(\d+)", job.get("score", ""))
     job["score"] = int(m.group(1)) if m else None
     job["applied"] = "SCHON BEWORBEN" in rest or "ALREADY APPLIED" in rest
@@ -499,6 +504,9 @@ def _run_claude(root):
         log(line)
     r = runs(root)
     RUN["file"] = r[0]["rel"] if r else ""
+    if r:  # it has no shell to add them itself
+        jobs = parse_run((root / r[0]["rel"]).read_text("utf-8"))["jobs"]
+        job_history.append(root, [{**j, "url": j["link"]} for j in jobs if j.get("link")], r[0]["date"][:10])
 
 
 def run_jobs(root):
@@ -522,7 +530,8 @@ def earlier_ratings(root, key):
     cards = {job_history.normalize(j["link"]): {"key": key, "seen": r["date"][:10], "rating": {
         "note": j["note"], "score": j["score"], "pros": j.get("pros", ""), "gaps": j.get("gaps", ""), "hint": APPLIED_HINT.sub("", j.get("hint", "")),
         "reason": "", "pay": pay_parse(j.get("pay"))}} for r, j in run_jobs(root) if j.get("score")}
-    return {**cards, **layout.get(root).read_json("ratings", {})}
+    saved = layout.get(root).read_json("ratings", {})
+    return {**cards, **{n: r for n, r in saved.items() if n not in cards or cards[n]["seen"] <= r["seen"]}}  # a later file (Claude Code) wins
 
 
 def save_ratings(root, ratings):
@@ -1111,6 +1120,22 @@ if __name__ == "__main__":  # self-test without network: parser and writer again
     prof.parent.mkdir(exist_ok=True)
     prof.write_text("new", "utf-8")
     assert len(search(two, root)[2]) == 2
+    r2, real = Path(tempfile.mkdtemp()), ai.run_claude  # the file of an agentic run gets into the history
+    ai.run_claude = lambda *a, **k: layout.get(r2).search.mkdir(parents=True) or (layout.get(r2).search / f"{layout.get(r2).run}_2026-11-20.md").write_text(
+        "# X\n\n## A: x\n\n### Dev bei Foo, Bern\n- **Link:** https://foo.ch/7\n- **Score:** 8/10\n", "utf-8") and ""
+    try:
+        _run_claude(r2)
+    finally:
+        ai.run_claude = real
+    assert "https://foo.ch/7" in job_history.known(str(r2)), job_history.known(str(r2))
+    j = parse_job("A", "Dev bei Foo AG, Bern\n- **Link:**\n  https://x.ch/1\n- **Firma:** Startup mit 20 Leuten\n- **Score:** 7/10")
+    assert (j["title"], j["company"], j["place"], j["link"], j["score"]) == ("Dev", "Foo AG", "Bern", "https://x.ch/1", 7) and "Startup mit 20" in j["md"], j
+    assert parse_job("A", "Dev\n- **Firma:** Foo\n- **Link:**\n- **Score:** 7/10")["company"] == "Foo" and parse_job("A", "Dev\n- **Link:**\n- **Score:** 7/10")["link"] == ""
+    newest = max(run_jobs(root), key=lambda x: x[0]["date"])
+    url = job_history.normalize(newest[1]["link"])
+    for seen, note in (("2000-01-01", newest[1]["note"]), ("9999-01-01", "Z")):  # a result file newer than the stored rating wins
+        save_ratings(root, {url: {"key": "k", "seen": seen, "rating": {"note": "Z"}}})
+        assert earlier_ratings(root, "k")[url]["rating"]["note"] == note, (seen, newest)
     save_ratings(root, {str(i): {"key": "", "seen": f"{i:05}", "rating": {}} for i in range(MAX_RATINGS + 5)})
     kept = layout.get(root).read_json("ratings")
     assert len(kept) == MAX_RATINGS and "0" not in kept

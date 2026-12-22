@@ -5,6 +5,7 @@
   ["http://acme.com/job?a=1&&UTM_Medium=mail&b=2", "https://acme.com/job?a=1&b=2"],
   ["https://acme.com/jobs/7/?utm_source=x&trk=y&refId=z&fbclid=1&source=li", "https://acme.com/jobs/7"],
   ["https://acme.com/jobs/7", "https://acme.com/jobs/7"],
+  ["https://acme.com/jobs/7?PHPSESSID=ab12&tk=9&id=3", "https://acme.com/jobs/7?id=3"],
   ["https://acme.com/job?ref=J-12&q=K%C3%B6ln+Z%C3%BCrich", "https://acme.com/job?q=K%C3%B6ln+Z%C3%BCrich&ref=J-12"],
   ["https://acme.com:8443/job//", "https://acme.com:8443/job"],
   ["https://ch.linkedin.com/jobs/view/dev-at-acme-123456?position=1&pageNum=0&currentJobId=9", "https://ch.linkedin.com/jobs/view/dev-at-acme-123456"],

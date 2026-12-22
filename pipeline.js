@@ -199,8 +199,9 @@ async function setPhase(path, phase) {
 // ---------- Dossier ----------
 // Open text areas: path -> {notes: {text, base}, preparation: ...}. They outlive every redraw, reload and closing of the dossier.
 const drafts = {};
-const dossierDirty = () => Object.values(drafts).some(e => Object.values(e).some(x => x.text !== x.base));
-async function openDossier(path) {
+const draftDirty = path => Object.values(drafts[path] || {}).some(x => x.text !== x.base);
+const dossierDirty = () => Object.keys(drafts).some(draftDirty);
+async function openDossier(path, told) {  // told: the conflict was reported already
   const item = pitems.find(i => i.path === path);
   if (!item) return;
   const d = await api("/api/log?path=" + encodeURIComponent(path)).catch(e => (msg(t("error") + e.message, true), null));
@@ -209,6 +210,10 @@ async function openDossier(path) {
   const tb = same ? dossier.tb : {q: "", state: "loading", hits: [], total: 0};
   const edit = drafts[path] ||= {};
   for (const k of Object.keys(edit)) if (edit[k].text === edit[k].base) { if (same) edit[k] = {text: d[k] || "", base: d[k] || ""}; else delete edit[k]; }
+    else if (edit[k].base !== (d[k] || "")) {  // changed elsewhere (another tab, the AI) while the draft was open: show both
+      edit[k].base = edit[k].other = d[k] || "";
+      if (!told) msg(t("p_conflict") + t("p_conflict_draft"), true);
+    }
   dossier = {path, item, d, edit, tb};
   $("#pipe").classList.add("dossier-open"); $("#dossier").hidden = false;
   renderDossier(); renderPipe();
@@ -219,8 +224,12 @@ function closeDossier() {
   if (view === "pipeline") renderPipe();
 }
 
-async function saveDossier(quiet, patch = {}) {
+let dossierSave = Promise.resolve();  // one after the other: each needs the mtime of the one before
+function saveDossier(quiet, patch) {
   const a = dossier;  // it can be closed or another one can be open when the answer comes
+  return dossierSave = dossierSave.catch(() => {}).then(() => saveDossierNow(a, quiet, patch));
+}
+async function saveDossierNow(a, quiet, patch = {}) {
   try {
     const r = await postJson("/api/log", {path: a.path, mtime: a.d.mtime, events: a.d.events, preparation: a.d.preparation, notes: a.d.notes, ...patch});
     Object.assign(a.d, patch, {mtime: r.mtime});
@@ -229,7 +238,7 @@ async function saveDossier(quiet, patch = {}) {
     return true;
   } catch (e) {
     msg(e.status === 409 ? t("p_conflict") + (Object.keys(a.edit).length ? t("p_conflict_draft") : "") : t("error") + e.message, true);
-    if (e.status === 409 && dossier?.path === a.path) await openDossier(a.path);
+    if (e.status === 409 && dossier?.path === a.path) await openDossier(a.path, true);
     return false;
   }
 }
@@ -274,7 +283,7 @@ function renderDossier() {
     return `<li class="t-${e.type}${e.date > todayIso() ? " ahead-of" : ""}"><span class="evic">${icon(TYPE_ICON[e.type] || "note")}</span>${body}</li>`;
   }).join("");
   const sec = (key, label, extra = "") => `<section class="asec${fold(key)}" data-key="${key}" data-fold="${key}"><div class="asech"><h3>${label}</h3>${extra}<button class="edit${dossier.edit[key] ? " primary" : ""}">${dossier.edit[key] ? t("p_done") : t("pa_edit")}</button></div>` +
-    (dossier.edit[key] ? `<textarea rows="14" aria-label="${label}">${esc(dossier.edit[key].text)}</textarea>` : `<div class="md">${d[key] ? md(d[key]) : `<p class="muted">${t("p_empty_" + key)}</p>`}</div>`) + `</section>`;
+    (dossier.edit[key] ? `<textarea rows="14" aria-label="${label}">${esc(dossier.edit[key].text)}</textarea>${dossier.edit[key].other ? `<details class="other"><summary>${t("p_other")}</summary><pre>${esc(dossier.edit[key].other)}</pre></details>` : ""}` : `<div class="md">${d[key] ? md(d[key]) : `<p class="muted">${t("p_empty_" + key)}</p>`}</div>`) + `</section>`;
   $("#dossier").innerHTML =
     `<div class="ahead"><div><h2>${esc(it.company)}</h2><small>${esc(it.title || "")}</small></div>${it.score ? `<i class="score ${esc(it.note || "")}">${it.score}/10</i>` : ""}<button class="x" title="${t("toast_close")}">${icon("close")}</button></div>` +
     `<div class="pills">${mailAge(it)}${it.next ? `<span class="mailage next">${t(typeKey(it.next.type))} ${esc(relDay(it.next.date))}${it.next.time ? ", " + it.next.time : ""}</span>` : ""}` +
@@ -311,6 +320,7 @@ function renderDossier() {
   $("#aArchive").onclick = async () => {
     const {path, edit} = dossier;
     for (const k of Object.keys(edit)) if (edit[k].text !== edit[k].base && !await saveDraft(k)) return;
+    if (dossier?.path === path) renderDossier();  // closes the saved text areas: typing in one without a draft would be lost
     try { await postJson("/api/letter", {path, status: "archived"}); } catch (e) { msg(t("error") + e.message, true); return; }
     msg(`${it.company}: ${t("st_archived")}`); closeDossier(); await loadPipe(); refresh().catch(() => {});
   };
@@ -376,7 +386,7 @@ function setSource(q) {
 }
 
 // Mails straight from the mail program: the server keeps an index in memory, so it searches on every key press
-const shortCompany = f => f.replace(/&\s*Cie\.?|\((.*?)\)|\b(AG|GmbH|gmbh|SA|Sagl|Ltd|Inc|LLC|KG|Schweiz)\b\.?/g, " ").replace(/\s+/g, " ").trim();
+const shortCompany = f => f.replace(/&\s*(?:Cie|Co)\b\.?|\((.*?)\)|\b(AG|GmbH|gmbh|SA|Sagl|Ltd|Inc|LLC|KG|Schweiz)\b\.?/g, " ").replace(/\s+/g, " ").trim();
 async function tbSearch() {
   const a = dossier, n = ++tbSeq;
   if (!a) return;
@@ -435,7 +445,10 @@ async function importEml(file) {
 }
 
 async function startPrep(path) {
-  if (dossier?.path === path && dossier.edit.preparation && !await saveDraft("preparation")) return;
+  if (dossier?.path === path && dossier.edit.preparation) {
+    if (!await saveDraft("preparation")) return;
+    if (dossier?.path === path) renderDossier();
+  }
   try { await postJson("/api/prepare", {path}); } catch (e) { msg(t("error") + e.message, true); return; }
   prepRunning.add(path); if (dossier?.path === path) renderDossier();
   const done = runningToast(t("p_prep_started"), "prepare", path);

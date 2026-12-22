@@ -274,20 +274,24 @@ SUBJECT: <subject line>
 """
 
 
-def addresses(e, header):
-    """Addresses in the From or To line at the start of a logged mail."""
-    m = re.search(rf"^{header}:(.*)$", e["text"].split("\n\n", 1)[0], re.M)
-    return EMAIL.findall(m.group(1)) if m else []
+def addresses(e):
+    """Addresses of the other side at the start of a logged mail: its From or To line, or the whole first block when a
+    mail noted by hand has no such lines."""
+    head = e["text"].split("\n\n", 1)[0]
+    lines = re.findall(r"^(From|Von|To|An):(.*)$", head, re.M)
+    wanted = ("From", "Von") if e["type"] == "mail_in" else ("To", "An")
+    return EMAIL.findall(" ".join(v for k, v in lines if k in wanted) if lines else head)
 
 
-def contact_mail(letter_text, d):
+def contact_mail(letter_text, d, prof=None):
     """Address to write to: the contact field of the letter, otherwise the last mail that did not come from a no-reply address."""
     m = re.search(r"^\*\*(?:Kontakt|Contact):\*\*(.*)$", letter_text, re.M)
     found = EMAIL.findall(m.group(1)) if m else []
+    own = (prof or {}).get("email", "").lower()
     if not found:
         for e in d["events"]:
             if e["type"] == "mail_in":
-                found = [a for a in addresses(e, "From") if not re.search(r"no.?reply", a, re.I)][:1]
+                found = [a for a in addresses(e) if a.lower() != own and not re.search(r"no.?reply", a, re.I)][:1]
                 if found:
                     break
     return found[0] if found else ""
@@ -308,7 +312,7 @@ def follow_up(provider, root, letter, since, lang="de"):
                                                         language=LANGUAGE_NAMES.get(finalizing.language(text), "German"),
                                                         letter=ai.clip(text, 15000, "letter"), log=ai.clip(log, 10000, "log")),
                       max_tokens=1500, timeout=300, cwd=root, disallowed=["Bash", "Write", "Edit"])
-    return {"to": contact_mail(text, d), **mail_answer(out, prof)}
+    return {"to": contact_mail(text, d, prof), **mail_answer(out, prof)}
 
 
 def mail_answer(out, prof):
@@ -342,7 +346,7 @@ def application_mail(provider, root, letter, attachments, lang="de"):
                                                                rules=f"Writing rules:\n{r}\n" if r else "", letter=ai.clip(text, 15000, "letter"),
                                                                language=LANGUAGE_NAMES.get(finalizing.language(text), "German")),
                       max_tokens=1500, timeout=300, cwd=root, disallowed=["Bash", "Write", "Edit"])
-    return {"to": contact_mail(text, read(letter)), "attachments": attachments, **mail_answer(out, prof)}
+    return {"to": contact_mail(text, read(letter), prof), "attachments": attachments, **mail_answer(out, prof)}
 
 
 # ---------- Calendar (.ics), for download and for subscribing ----------
@@ -375,35 +379,45 @@ def ics(entries, lang="de"):
 GENERIC_DOMAINS = re.compile(r"(?:^|\.)(?:gmail|googlemail|outlook|hotmail|live|yahoo|gmx|web|bluewin|icloud|me|proton|protonmail|"
                              r"jobs|jobup|linkedin|indeed|xing|stepstone|join|personio|smartrecruiters|greenhouse|lever|workday|myworkday)\.[a-z.]+$")
 LEGAL = re.compile(r"&\s*(?:cie|co)\b\.?|\((.*?)\)|\b(?:ag|gmbh|sa|sagl|ltd|inc|llc|kg|schweiz|switzerland)\b\.?")
-# "leider" and "unfortunately" alone say nothing (no slot free on Monday): only in the same sentence as one of these
-_SORRY = r"(?:leider|unfortunately|regret)"
-_REFUSAL = (r"(?:\bnein\b|mitteilen|absag|\bander(?:e|en|er|em)? (?:kandidat|bewerb|person|entschieden)|anderweitig|gegen (?:sie|ihre|eine)\b|"
-            r"besetzt|(?:stelle|position)\b[^.!?]{0,60}vergeben|engere[nr]? (?:aus)?wahl|\bprofil\b|anforderung|"
-            r"nicht (?:erfolgreich|uberzeug|geklappt|gereicht|in betracht|in frage|weiter)|keine? (?:zusage|positive)|"
-            r"inform you|not (?:be )?(?:selected|successful|shortlisted|mov|proceed|progress|consider)|unsuccessful|unable to (?:proceed|progress|move|consider)|"
-            r"offer you (?:a|the|this) (?:position|role|job)|another (?:candidate|applicant)|other applicants|been filled|not a (?:good )?(?:match|fit))")
-# folded text (lower case, no accents) -> phase; the first that matches wins, None means: no phase change
-PHASE_HINTS = (("rejected", rf"(?:^|[.!?])(?=[^.!?]*{_SORRY})[^.!?]*{_REFUSAL}|absage|nicht (?:weiter )?berucksichtig|anderen? (?:kandidat|bewerber)|"
-                          r"not (?:to )?(?:move|proceed|continue)|other candidates"),
-               ("offer", r"arbeitsvertrag|vertragsangebot|job offer|offer letter|employment contract"),
-               # clear confirmations name the interview only as a possible next step, unless the same sentence invites
-               (None, r"eingangsbestatigung|(?:bewerbung[^.!?]{0,60}(?:eingegangen|erhalten)|(?:eingang|erhalt) (?:ihrer|deiner) bewerbung|received your application|"
-                      r"application (?:has been|was) received)(?![^.!?]*(?:einlad|laden|invit))"),
-               ("interview", r"einladung|vorstellungsgesprach|interview|kennenlernen|invitation|invite you"),
-               (None, r"eingegangen|erhalten|verify your e-?mail|confirm your e-?mail|e-?mail-?adresse bestatigen|bestatigen sie ihre|passwor[dt]|account|konto|received your application|thank you for (?:your )?appl"))
+# "leider" and "unfortunately" mean a rejection, except in a sentence about a date, a call or missing papers that names no refusal
+_SORRY = re.compile(r"\b(?:leider|unfortunately|regret)\b")
+_REFUSAL = re.compile(r"\bnein\b|mitteilen|absag|\bander(?:e|en|er|em)? (?:kandidat|bewerb|person|entschieden)|anderweitig|besetzt|vergeben|"
+                      r"nicht[^.!?]{0,60}(?:einladen|berucksichtig|weiter)|not (?:be able to )?(?:invite|select|mov|proceed|consider)|another (?:candidate|applicant)|been filled")
+_PRACTICAL = re.compile(r"\btermin|\bslot|\buhr\b|(?:mon|diens|donners|frei|sams)tag|mittwoch|\b(?:mon|tues|wednes|thurs|fri)day|verschieb|verschoben|postpone|reschedul|"
+                        r"erreich|reach you|fehl(?:t|en)\b|missing|anhang|attachment")
+_REJECTED = re.compile(r"absage|nicht (?:weiter )?berucksichtig|anderen? (?:kandidat|bewerber)|not (?:to )?(?:move|proceed|continue)|other candidates")
+_OFFER = re.compile(r"arbeitsvertrag|vertragsangebot|job offer|offer letter|employment contract")
+_RECEIVED = re.compile(r"eingangsbestatigung|bewerbung[^.!?]{0,60}(?:eingegangen|erhalten)|(?:eingang|erhalt) (?:ihrer|deiner) bewerbung|received your application|"
+                       r"application (?:has been|was) received")
+_INVITE = re.compile(r"einlad|\bladen\b|\blade\b|invit")
+_IF = re.compile(r"\b(?:falls|wenn|sofern|sollten?|ob|passt|passen|if|should|whether|ggf|gegebenenfalls|allenfalls|eventuell)\b")
+_IF_FITS = re.compile(r"\b(?:falls|wenn|sofern|if)\b.*(?:profil|\bfits?\b|match|anforderung|shortlist)")
+_INTERVIEW = re.compile(r"einladung|vorstellungsgesprach|interview|kennenlernen|invitation|invite you")
+_NOTHING_NEW = re.compile(r"eingegangen|erhalten|verify your e-?mail|confirm your e-?mail|e-?mail-?adresse bestatigen|bestatigen sie ihre|passwor[dt]|account|konto|"
+                          r"thank you for (?:your )?appl")
 
 
 def fold(s):
     return unicodedata.normalize("NFKD", s.lower()).encode("ascii", "ignore").decode()
 
 
+def _invites(sentence):
+    """Does it invite now, not only "if your profile fits, we will invite you"?"""
+    m = _INVITE.search(sentence)
+    return bool(m) and not _IF.search(sentence[:m.start()]) and not _IF_FITS.search(sentence[m.end():])
+
+
 def suggest_phase(text):
     """Phase a mail text suggests: rejected, offer, interview, replied or "" (confirmation of receipt, nothing new)."""
     t = fold(text)
-    for phase, pattern in PHASE_HINTS:
-        if re.search(pattern, t):
-            return phase or ""
-    return "replied"
+    sentences = re.split(r"[.!?]", t)
+    if _REJECTED.search(t) or any(_SORRY.search(x) and (_REFUSAL.search(x) or not _PRACTICAL.search(x)) for x in sentences):
+        return "rejected"
+    if _OFFER.search(t):
+        return "offer"
+    if _RECEIVED.search(t):  # confirmations often name the interview as a possible next step
+        return "interview" if any(_invites(x) for x in sentences) else ""
+    return "interview" if _INTERVIEW.search(t) else "" if _NOTHING_NEW.search(t) else "replied"
 
 
 def mail_keys(company, letter_text, d, prof=None):
@@ -413,7 +427,7 @@ def mail_keys(company, letter_text, d, prof=None):
     addrs = EMAIL.findall(m.group(1)) if m else []
     for e in d["events"]:
         if e["type"] in ("mail_in", "mail_out"):
-            addrs += addresses(e, "From" if e["type"] == "mail_in" else "To")  # the other side only: the user may have several addresses
+            addrs += addresses(e)  # the other side only: the user may have several addresses
     domains = {a.split("@")[1].lower() for a in addrs} - {(prof or {}).get("email", "").lower().partition("@")[2]}
     return (name if len(name) >= 3 else ""), {x for x in domains if not GENERIC_DOMAINS.search(x)}
 
@@ -530,7 +544,17 @@ if __name__ == "__main__":  # self-test: round trip Markdown <-> data, both lang
                                                          {"type": "mail_in", "text": "From: HR <hr@firma.ch>\n\nHi"}]}) == "hr@firma.ch"
     assert suggest_phase("Leider müssen wir Ihnen mitteilen") == "rejected" and suggest_phase("Einladung zum Vorstellungsgespräch") == "interview"
     assert suggest_phase("Wir haben Ihre Bewerbung erhalten") == "" and suggest_phase("Rückfrage zu Ihrem Lebenslauf") == "replied"
-    for text, phase in (("Leider nein", "rejected"), ("Ihre Bewerbung konnten wir leider nicht berücksichtigen", "rejected"), ("Die Stelle ist leider bereits besetzt", "rejected"),
+    for text in ("From: x@y.ch\nVon: z", "Von: Anna <hr@firma.ch>\n\nHi", "Anna Muster, hr@firma.ch\n\nHi", "me@x.ch an hr@firma.ch"):
+        assert contact_mail("", {"events": [{"type": "mail_in", "text": text}]}, {"email": "me@x.ch"}) == ("x@y.ch" if "x@y" in text else "hr@firma.ch"), text
+    assert mail_keys("", "", {"events": [{"type": "mail_out", "text": "An: hr@firma.ch\n\nHi"}]})[1] == {"firma.ch"}
+    for text, phase in (("Leider nein", "rejected"), ("Leider können wir Sie nicht zu einem Vorstellungsgespräch einladen.", "rejected"),
+                        ("Unfortunately we are unable to offer you an interview at this time.", "rejected"), ("We regret that we cannot invite you to an interview.", "rejected"),
+                        ("Leider können wir Ihnen die Stelle nicht anbieten.", "rejected"), ("Unfortunately, we won't be moving forward with your application.", "rejected"),
+                        ("Unfortunately your application has not been successful", "rejected"),
+                        ("Wir haben Ihre Bewerbung erhalten. Gerne laden wir Sie zu einem Vorstellungsgespräch ein.", "interview"),
+                        ("We have received your application. We would like to invite you to an interview, please tell us if Monday suits you.", "interview"),
+                        ("We have received your application. We will invite you to an interview if your profile fits.", ""),
+                        ("Leider konnte ich Sie telefonisch nicht erreichen, bitte rufen Sie zurück", "replied"), ("Ihre Bewerbung konnten wir leider nicht berücksichtigen", "rejected"), ("Die Stelle ist leider bereits besetzt", "rejected"),
                         ("Ihre Bewerbung haben wir erhalten. Leider haben wir uns für eine andere Person entschieden.", "rejected"),
                         ("Unfortunately, we have decided to move forward with another candidate", "rejected"), ("We regret to inform you", "rejected"),
                         ("Thank you for your application. Unfortunately you were not selected for an interview.", "rejected"),

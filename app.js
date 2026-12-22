@@ -358,8 +358,9 @@ function go(i) {
   if (!o.length) return;
   sel = Math.max(0, Math.min(o.length - 1, i));
   renderList();
-  open(o[sel].path).catch(() => { const k = ordered().indexOf(cur); if (k >= 0) { sel = k; renderList(); } });  // the old letter stays open, so mark that one
+  openMarked(o[sel].path);
 }
+const openMarked = path => open(path).catch(() => { const k = ordered().indexOf(cur); if (k >= 0) { sel = k; renderList(); } });  // the old letter stays open, so mark that one
 function step(d) { go(sel + d); }
 // next visible panel in a direction, measured by the real position on screen (the layout can be rearranged freely)
 function panelJump(dir) {
@@ -529,8 +530,9 @@ function jobUi() {
 async function applyFeedback() {
   if (!cur || running.has(cur.path)) return;
   if (!fb.getValue().trim()) { msg(t("no_feedback"), true); return; }
-  while (dirtyEd || dirtyFb) await save();  // the result replaces the text, so nothing may stay unsaved
-  startApply(cur.path);
+  const {path} = cur;  // another letter can be open once the save is done
+  while (cur?.path === path && (dirtyEd || dirtyFb)) await save();  // the result replaces the text, so nothing may stay unsaved
+  startApply(path);
 }
 async function startApply(path) {
   try {
@@ -1230,10 +1232,10 @@ function paletteItems() {
   const act = (label, key, run, alias) => ({g: t("pal_actions"), label, key, run, alias});
   const OLD = {pipeline: "Pipeline", knowledge: "Knowledge Wissen Learnings"};  // names before 0.9 still find it
   return [
-    ...$$(".toast-act").map(b => act(b.textContent, "", () => b.click())),  // the button of a toast, for the keyboard
+    ...$$("#toasts .conflict .toast-act").map(b => act(b.textContent, "", () => b.click())),  // only this button: Enter must not cancel a running job
     ...Object.entries(VIEWS).map(([v, k], i) => ({g: t("pal_views"), label: t(k), key: VIEW_KEYS[v], alias: OLD[v], run: () => setView(v)})),
     ...(typeof pitems !== "undefined" ? pitems : []).map(i => ({g: t("tab_pipe"), label: `${i.company} · ${i.title ? i.title + " · " : ""}${t("ph_" + i.phase)}`, key: "", run: () => { setView("pipeline"); openDossier(i.path); }})),
-    ...items.map(i => ({g: t("pal_letters"), label: `${i.company} · ${i.title || i.file}`, key: t("st_" + i.status), run: () => { setView("letters"); filter = ""; search.value = ""; sel = Math.max(0, ordered().indexOf(i)); renderList(); open(i.path).catch(() => {}); }})),
+    ...items.map(i => ({g: t("pal_letters"), label: `${i.company} · ${i.title || i.file}`, key: t("st_" + i.status), run: () => { setView("letters"); filter = ""; search.value = ""; sel = Math.max(0, ordered().indexOf(i)); renderList(); focusList(); openMarked(i.path); }})),
     act(t("final"), keyHint("list.final"), () => finalizeLetter(), "Finalize Finalisieren"), act(t("mark_final"), "", () => setStatus("final")), act(t("refinal"), "", () => finalizeLetter()),
     act(t("cl"), "", () => openFile(cur?.files?.cl_pdf)), act(t("cv"), "", () => openFile(cur?.files?.cv_pdf)), act(t("sent"), keyHint("list.sent"), () => setStatus("sent")), act(t("st_open"), keyHint("list.back"), () => setStatus("open")),
     act(t("am_btn"), "", () => cur && startAppMail(cur.path)),
@@ -1320,7 +1322,7 @@ let jruns = [], jrun = null, jdata = null, jcfg = null, jsaved = "", jsrc = [], 
 const jdrafts = {};
 // Same rule as normalize in job_history.py, tests/links.json checks both.
 const LINK = /^(?:[a-z][a-z0-9+.-]*:)?\/\/([^\/?#]*)([^?#]*)\??([^#]*)/i;
-const TRACKING = /^(?:(?:utm|pk|mtm|hsa)_.*|trk|trkinfo|trackingid|refid|referrer|referer|source|src|gh_src|lever-source|lever-origin|[gdy]clid|gbraid|wbraid|fbclid|msclkid|igshid|li_fat_id|mc_cid|mc_eid|mkt_tok|_hsenc|_hsmi|_ga|_gl)$/i;
+const TRACKING = /^(?:(?:utm|pk|mtm|hsa)_.*|trk|trkinfo|trackingid|refid|referrer|referer|source|src|gh_src|lever-source|lever-origin|[gdy]clid|gbraid|wbraid|fbclid|msclkid|igshid|li_fat_id|mc_cid|mc_eid|mkt_tok|sessionid|jsessionid|phpsessid|tk|_hsenc|_hsmi|_ga|_gl)$/i;
 const PORTAL = /(?:^|\.)(?:jobs\.ch|jobup\.ch|job-room\.ch|swissdevjobs\.ch|linkedin\.com|jobs\.express|arbeitnow\.com|himalayas\.app|jobicy\.com|remoteok\.com|weworkremotely\.com|workwithindies\.com|remotegamejobs\.com)$/;
 const normUrl = u => {
   u = (u || "").trim(); if (!u) return "";
@@ -1441,6 +1443,10 @@ $("#bJResults").onclick = () => setPane("results"); $("#bJConfig").onclick = () 
 const lines = v => v.split("\n").map(x => x.trim()).filter(Boolean);
 async function loadConfig() { let c; [c, jsrc] = await Promise.all([api("/api/search/config"), api("/api/search/sources")]); setConfig(c); loadRefs(); }
 function setConfig(c) { jcfg = c; renderConfig(); jsaved = JSON.stringify(collectConfig()); }  // as saved on the server
+async function saveConfig() {
+  const c = collectConfig();
+  setConfig(await postJson("/api/search/config", {...c, fields: c.fields.map(f => ({...f, name: f.name || f.terms[0]}))}));  // a field without a name is called like its first term
+}
 const configDirty = () => !!jsaved && JSON.stringify(collectConfig()) !== jsaved;
 // Tag fields (div.tags with one input): Enter or Tab adds what was typed, a pasted list becomes several tags,
 // Backspace in the empty input takes the last tag back for editing, × removes one.
@@ -1508,7 +1514,7 @@ function renderConfig() {  // the keys of jcfg (fields, places, radius_km, ...) 
 }
 function collectConfig() {
   const c = jcfg;
-  c.fields = $$("#jfields .jfield").map(d => ({name: d.querySelector(".name").value.trim(), terms: getTags(d.querySelector(".terms")), on: d.querySelector(".on").checked})).filter(x => x.name);
+  c.fields = $$("#jfields .jfield").map(d => ({name: d.querySelector(".name").value.trim(), terms: getTags(d.querySelector(".terms")), on: d.querySelector(".on").checked})).filter(x => x.name || x.terms.length);
   c.places = getTags($("#jPlaces")); c.linkedin_places = getTags($("#jLiPlaces")); c.exclude = getTags($("#jExcl"));
   c.radius_km = +$("#jRadius").value || 60; c.max_age_days = +$("#jFresh").value || 30; c.target_min = +$("#jTargetMin").value || 15; c.target_max = Math.max(c.target_min, +$("#jTargetMax").value || 25);
   c.wage = $("#jWage").checked; c.wage_min = +$("#jWageMin").value || 0; c.wage_max = +$("#jWageMax").value || 250000;
@@ -1546,7 +1552,7 @@ function renderSources() {
         const again = async () => { collectConfig(); jsrc = await api("/api/search/sources"); renderSources(); };  // keeps unsaved edits
         if (s.connected) { await postJson("/api/jobsexpress/disconnect", {}); return again(); }
         // same tab, no popup (and the global open() of the letters shadows window.open); the server sends the browser back afterwards
-        try { setConfig(await postJson("/api/search/config", collectConfig())); location.href = (await postJson("/api/jobsexpress/connect", {})).url; }
+        try { await saveConfig(); location.href = (await postJson("/api/jobsexpress/connect", {})).url; }
         catch (e) { msg(t("error") + e.message, true); }
       };
       d.querySelector(".res").before(box);
@@ -1573,7 +1579,7 @@ function addSource(s) { jcfg.custom_sources = [...(jcfg.custom_sources || []), s
 $("#bJAddSource").onclick = () => { collectConfig(); addSource({name: "", url: "", on: true, match: "title"}); };
 $("#bJAddField").onclick = () => { collectConfig(); jcfg.fields.push({name: "", terms: [], on: true}); renderConfig(); };
 $("#bJSave").onclick = async () => {
-  try { setConfig(await postJson("/api/search/config", collectConfig())); $("#jcfgmsg").textContent = t("j_saved") + " " + new Date().toLocaleTimeString(locale()); }
+  try { await saveConfig(); $("#jcfgmsg").textContent = t("j_saved") + " " + new Date().toLocaleTimeString(locale()); }
   catch (e) { $("#jcfgmsg").textContent = t("error") + e.message; }
 };
 async function loadRefs() {
@@ -1836,6 +1842,7 @@ $("#bArchive").onclick = e => { e.stopPropagation(); setShowArchive(!showArchive
 function toggleArchiveLetter(it = cur) {
   if (!it) return;
   const to = it.status === "archived" ? "open" : "archived";
+  if (to === "archived" && draftDirty(it.path)) { msg(t("archive_draft"), true); setView("pipeline"); fail(openDossier(it.path)); return; }  // the dossier of an archived letter cannot be reached
   if (to === "archived" && !showArchive && cur?.path === it.path) { const o = ordered(), i = o.indexOf(it); fail(setStatus(to).then(() => go(Math.min(i, ordered().length - 1)))); return; }
   fail(setStatusFor(it, to));
 }

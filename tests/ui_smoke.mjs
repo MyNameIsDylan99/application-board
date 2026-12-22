@@ -257,6 +257,12 @@ try {
   await tap("Enter", "Enter", "\r"); await sleep(150);
   check("Enter on a button presses it instead of opening the letter", await ev(`_clicks === 1 && document.querySelector("#palette").classList.contains("on")`), await ev(`_clicks`));
   await tap("Escape", "Escape");
+  check("feedback goes to the letter it was written for, even after switching during the save", await ev(`(async () => { await open(items[0].path); const a = cur.path, b = items[1].path; let sent = ""; fb.setValue("shorter"); dirtyFb = true;
+    _hold = async (u, o) => { if (u.endsWith("/api/apply")) { sent = JSON.parse(o.body).path; return bad(); } if (o?.method === "POST" && u.endsWith("/api/letter")) { const r = await _fetch(u, o); await nap(300); return r; } };
+    const p = applyFeedback(); await nap(50); await open(b); await p; await nap(50); _hold = null; return sent === a && cur.path === b; })()`));
+  check("Ctrl+K, Enter does not cancel a running job", await ev(`(() => { noToasts(); let hit = 0; toast("running", false, {label: "Cancel", fn: () => hit++}); openPalette(); runPalette(0); noToasts(); return hit === 0; })()`));
+  await ev(`setView("letters"); document.querySelector("#bPalette").focus(); openPalette(); document.querySelector("#palIn").value = items[1].company; renderPalette(); runPalette(palItems.findIndex(x => x.g === t("pal_letters")))`); await sleep(300);
+  check("a letter picked in the search gives the list the focus", await ev(`document.activeElement.id`) === "list", await ev(`document.activeElement.id`));
   await ev(`_hold = null`);
   // the dossier: notes being written survive every redraw and a conflict
   await ev(`(async () => { setView("pipeline"); await loadPipe(); await openDossier(pitems[0].path); document.querySelector(".asec[data-key=notes] .edit").click(); const ta = document.querySelector(".asec[data-key=notes] textarea");
@@ -270,6 +276,18 @@ try {
   check("a conflict keeps the notes", await ev(notes) === "my long notes", await ev(notes));
   await ev(`document.querySelector(".asec[data-key=notes] textarea")?.focus()`); await ev(`press(document.activeElement, "s", {ctrlKey: true, code: "KeyS"})`); await sleep(600);
   check("Ctrl+S in the notes saves them", await ev(`api("/api/log?path=" + encodeURIComponent(dossier.path)).then(l => l.notes.trim() === "my long notes" && l.preparation.trim() === "other tab" && !dossierDirty())`));
+  // text that changed elsewhere while a draft was open is shown, not replaced unseen
+  const draft = (key, text) => `(() => { const s = () => document.querySelector(".asec[data-key=${key}]"); if (!s().querySelector("textarea")) s().querySelector(".edit").click(); const ta = s().querySelector("textarea"); ta.value = "${text}"; ta.dispatchEvent(new Event("input", {bubbles: true})); })()`;
+  await ev(draft("notes", "my draft"));
+  check("a draft that another version overtook says so and shows both", await ev(`(async () => { const p = dossier.path; closeDossier(); const l = await api("/api/log?path=" + encodeURIComponent(p)); await postJson("/api/log", {...l, path: p, notes: "newer notes"}); noToasts();
+    await openDossier(p); const s = document.querySelector(".asec[data-key=notes]"); return s.querySelector("textarea").value === "my draft" && s.querySelector(".other pre").textContent.trim() === "newer notes" && toasts().includes(t("p_conflict")); })()`), await ev(`toasts()`));
+  check("archiving from the letters asks for the open text first", await ev(`(async () => { const p = dossier.path; closeDossier(); setView("letters"); toggleArchiveLetter(items.find(i => i.path === p)); await nap(500); return dossier?.path === p && items.find(i => i.path === p).status !== "archived"; })()`));
+  await ev(draft("preparation", "my prep"));
+  check("two quick saves in the dossier do not conflict", await ev(`(async () => { noToasts(); document.querySelector(".asec[data-key=notes] .edit").click(); document.querySelector(".asec[data-key=preparation] .edit").click(); await nap(900);
+    const l = await api("/api/log?path=" + encodeURIComponent(dossier.path)); return l.notes.trim() === "my draft" && l.preparation.trim() === "my prep" && !dossierDirty() && !toasts().includes(t("p_conflict")); })()`), await ev(`toasts()`));
+  await ev(draft("notes", "before archive"));
+  await ev(`(async () => { _hold = async (u, o) => o?.method === "POST" && u.endsWith("/api/letter") ? bad() : null; document.querySelector("#aArchive").click(); await nap(700); _hold = null; })()`);
+  check("a failed archiving leaves no text area without a draft", await ev(`!!dossier && !document.querySelector(".asec[data-key=notes] textarea") && dossier.d.notes === "before archive"`));
   await ev(`closeDossier()`);
   // profile text
   await ev(`setView("profile"); profileSection("text")`); await sleep(600);
@@ -280,6 +298,7 @@ try {
   await ev(`setView("jobs"); setPane("config")`); await sleep(900);
   check("search settings survive a change of a setting", await ev(`(async () => { const clean = !configDirty(); addSource({name: "Unsaved source", url: "https://example.com", on: true, match: "title"}); await setSetting({theme: S.theme}); await nap(500);
     return clean && configDirty() && collectConfig().custom_sources.some(s => s.name === "Unsaved source"); })()`));
+  check("a search field without a name survives a redraw", await ev(`(async () => { await loadConfig(); jcfg.fields.push({name: "", terms: ["Tester"], on: true}); renderConfig(); translate(); return collectConfig().fields.some(f => !f.name && f.terms[0] === "Tester") && configDirty(); })()`));
   check("changing the folder asks about unsaved work", await ev(`(async () => { let asked = 0; window.confirm = () => { asked++; return false; }; _calls.length = 0; await applyRoot(S.root); document.querySelector("#bQuit").click(); await nap(100);
     return asked === 2 && !_calls.some(u => /settings|quit/.test(u)) && !!document.querySelector("#main"); })()`));
   await ev(`(async () => { await loadConfig(); setPane("results"); })()`); await sleep(400);

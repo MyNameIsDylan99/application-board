@@ -243,7 +243,7 @@ def _runs(text, **fmt):
 
 
 def _para(content, after=0, before=0, indent=None, border=None, align=None):
-    ppr = (f'<w:pPr>' + (f'<w:pBdr><w:bottom w:val="single" w:sz="6" w:space="2" w:color="{border}"/></w:pBdr>' if border else "")
+    ppr = ('<w:pPr>' + (f'<w:pBdr><w:bottom w:val="single" w:sz="6" w:space="2" w:color="{border}"/></w:pBdr>' if border else "")
            + f'<w:spacing w:before="{before}" w:after="{after}" w:line="264" w:lineRule="auto"/>'
            + (f'<w:ind w:left="{indent}" w:hanging="200"/>' if indent else "") + (f'<w:jc w:val="{align}"/>' if align else "") + "</w:pPr>")
     return f"<w:p>{ppr}{content}</w:p>"

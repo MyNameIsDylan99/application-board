@@ -82,7 +82,7 @@ Only what a task needs, and only to the service you configured:
 | Drafting from a link, "Still open?" | The address of the posting | The site of the posting |
 | Update check (off by default) | A request for the newest release; when you agree to update, the release zip (or `git pull`) | api.github.com |
 
-Claude Code may read files in the data folder but edit only the letter it works on, with no shell and no web access. Postings, mails and AI answers are treated as untrusted (sanitized Markdown, strict Content-Security-Policy), and the page loads nothing from the internet.
+When it works on a letter, Claude Code may read files in the data folder but edit only that letter, with no shell and no web access. Only the optional Claude Code job search reads web pages, also without a shell (see [docs/privacy.md](docs/privacy.md)). Postings, mails and AI answers are treated as untrusted (sanitized Markdown, strict Content-Security-Policy), and the page loads nothing from the internet.
 
 The full table and the security measures: [docs/privacy.md](docs/privacy.md).
 

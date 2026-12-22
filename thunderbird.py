@@ -147,6 +147,11 @@ def part_text(part):
     return html_text(s) if part.get_content_type() == "text/html" else s
 
 
+def no_links(s):
+    """Plain text without <https://...>: words in an address say nothing about the mail, and tracking links are long."""
+    return re.sub(r"<https?://[^>\s]*>", " ", s)
+
+
 def domains(*headers):
     """Mail domains in address headers, kept in every index entry (a list, for the JSON cache)."""
     return sorted({a.split("@")[1].lower() for a in EMAIL.findall(" ".join(headers))})
@@ -158,7 +163,7 @@ def _text(raw):
     for part in email.message_from_bytes(raw).walk():
         if part.get_content_maintype() != "text" or "attachment" in str(part.get("content-disposition", "")).lower():
             continue
-        out.append(part_text(part))
+        out.append(no_links(part_text(part)))
     return re.sub(r"\s+", " ", "\n".join(out))
 
 
@@ -420,6 +425,7 @@ def _self_test():
     assert {m["subject"] for m in index(tmp) if m["subject"] > "m3"} == {"m30", "m40"} and index(tmp)[0]["domains"] == ["b.ch"]
     assert _h({"from": "=?utf-8?q?M=C3=BCller?=, =?utf-8?q?J=C3=B6rg?= <j@x.ch>"}, "from") == "Müller, Jörg <j@x.ch>"
     page = "<html><style>p{color:red}</style><!-- <b>x</b> --><p>M&uuml;ller AG l&auml;dt Sie ein</p>1 &lt; 2<script>x()"
+    assert no_links("Frage <https://firma.ch/interview-tips> a <b@c.ch>") == "Frage   a <b@c.ch>"
     assert " ".join(html_text(page).split()) == "Müller AG lädt Sie ein 1 < 2", html_text(page)
     assert "muller ag ladt" in _parse(b"Date: " + now.encode() + b"\nContent-Type: text/html\n\n" + page.encode(), 0, 0, "x", datetime.fromtimestamp(0, timezone.utc))["search"]
     assert body_dir(["flatpak", "run"], tmp) is None and body_dir(["thunderbird"], tmp) is None

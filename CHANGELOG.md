@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+Fixes from an audit of the whole code.
+
+- Typed text is kept: when you go on typing during a save, when a save fails or conflicts, in application logs and profile texts, and when you switch letters or the data folder. `Ctrl+S` also saves profile texts and logs. A conflict offers a button to discard and reload.
+- Data files: a broken JSON file is reported by name and never overwritten. The data folder cannot be switched while a job runs. A failed AI round restores the letter. Edited Word files are backed up before "Create PDF" replaces them, and new templates and memories no longer replace old ones.
+- API keys are only sent to the provider they were saved for.
+- Application log: saving keeps text the board does not know, such as headings inside notes. The Progress page is much faster with many mails. Rejections, confirmations and invitations are told apart more reliably, and nothing moves to "no reply" while mails are still loading.
+- Job search: links keep the job id and drop only tracking parameters, ratings are reused until the profile, wage range or scale changes, and stopping works at once. The Claude Code job search no longer has a shell.
+- Dialogs, lists and fields work with keyboard and screen readers, and text on the accent colour is readable in every theme.
+- Create PDF: more date forms, and LibreOffice is stopped when it hangs.
+- Updates: a failed update puts the old files back.
+
 ## 0.8.2
 
 - Settings → General → Restart the board (with advanced options on), for developing: checks that the changed server code loads, restarts and reloads the page.

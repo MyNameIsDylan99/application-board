@@ -275,11 +275,14 @@ def file_name(p, kind, company, mmyy):
 
 
 def pattern(p, kind):
-    """Glob (without extension) for earlier files of this kind. What follows {company} only counts when it tells the kinds
-    apart ("{company}_CL_{name}"), so files with another ending or without a date are still found."""
+    """Glob (without extension) for earlier files of this kind. What follows {company} only counts when the kinds start the
+    same ("{company}_CL_{name}"), so files with another ending or without a date are still found."""
+    names = p["file_names"]
+    same = len({x.partition("{company}")[0] for x in names.values()}) == 1
     head, tail = (glob.escape(x).format(name=_name_for_file(p), company="*", mmyy=d)
-                  for x, d in zip(p["file_names"][kind].split("{company}", 1), ("????", "*")))
-    return (head or "[!~]") + "*" + (tail + "*" if re.search(r"[^\W_]", tail) else "")  # ~: lock files of an open Word
+                  for x, d in zip(names[kind].partition("{company}")[::2], ("????", "*")))
+    # ~: lock files of an open Word; "**" inside a name is an error before Python 3.13
+    return re.sub(r"\*+", "*", (head or "[!~]") + "*" + (tail + "*" if same and re.search(r"[^\W_]", tail) else ""))
 
 
 def own_mail(p, sender):
@@ -305,6 +308,9 @@ if __name__ == "__main__":  # self-test, English and German layout
                                 ("[x] {company}_{mmyy}", "[[]x] *", "[x] ACME_1226", "x ACME_1226")):
         got = pattern({**p, "file_names": {"cover_letter": names}}, "cover_letter")
         assert got == glb and fnmatch.fnmatchcase(yes, got) and not fnmatch.fnmatchcase(no, got), (names, got)
+    for cl, cv, glb in (("Anschreiben_{company}_{name}", "Lebenslauf_{company}_{name}", "Anschreiben_*"), ("{company}_CL_{name}_{mmyy}", "{company}_CV_{name}_{mmyy}", "[!~]*_CL_Zoe_Mueller_*"),
+                        ("{name}_{company}_CL", "{name}_{company}_CV", "Zoe_Mueller_*_CL*"), ("CL", "CV", "CL*")):
+        assert (got := pattern({**p, "file_names": {"cover_letter": cl, "cv": cv}}, "cover_letter")) == glb, got
     assert rules(p) == "- No dashes" and ss("Grüße", p) == "Grüsse"
     assert own_mail(p, "Zoë Müller <zoe@x.ch>") and not own_mail(p, "HR <hr@acme.ch>")
     q = save(d, {"phone": "+41 1", "rules": ["a", ""], "file_names": {"cover_letter": "Letter_{company}", "cv": "CV_{name}_{company}"}})

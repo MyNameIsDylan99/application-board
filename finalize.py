@@ -232,6 +232,13 @@ def find_cells(dom) -> dict:
 SUBJECT_RE = re.compile(r"^(Bewerbung|Application)\b")
 
 
+MONTHS_DE = "Januar|Februar|März|Maerz|April|Mai|Juni|Juli|August|September|Oktober|November|Dezember"
+MONTHS_EN = "January|February|March|April|May|June|July|August|September|October|November|December"
+MONTH = rf"(?:{MONTHS_DE}|{MONTHS_EN}|(?:Jan|Feb|Mär|Mrz|Mar|Apr|Jun|Jul|Aug|Sept?|Okt|Oct|Nov|Dez|Dec)\b\.?)"
+# a date line may leave out the year or shorten it: 9. November, 9. Nov 26, November 9, 9/11/26
+DATE_HINT = re.compile(rf"\b20\d\d\b|\b\d{{1,2}}\.\s*\d{{1,2}}\.|\b\d{{1,2}}/\d{{1,2}}/\d\d|\b\d{{1,2}}(?:\.|st|nd|rd|th)?\s*{MONTH}(?!\w)|\b{MONTH}\s+\d{{1,2}}\b")
+
+
 class NoDateError(ValueError):
     """The block where the date line belongs holds something else: args[0]."""
 
@@ -255,7 +262,7 @@ def parse_letter_markdown(md_text: str) -> dict:
     recipient_lines = blocks[i].split("\n")
     i += 1
     date_line = blocks[i].strip()
-    if date_line.startswith("**") or not re.search(r"\b20\d\d\b|\b\d{1,2}\.\s*\d{1,2}\.", date_line):  # e.g. the sender block was deleted
+    if date_line.startswith("**") or not DATE_HINT.search(date_line):  # e.g. the sender block was deleted
         raise NoDateError(date_line)
     i += 1
     subject = ""

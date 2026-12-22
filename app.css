@@ -436,6 +436,7 @@ h3.grp{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--
 .abar{display:flex;gap:6px;flex-wrap:wrap;margin:12px 0 4px}
 .asec{border-top:1px solid var(--line);padding-top:12px;margin-top:14px}
 .asech{display:flex;align-items:center;gap:8px;margin-bottom:8px}.asech h3{margin:0;font-size:13px;flex:1}
+.asec .other{margin-top:6px;font-size:13px}.asec .other pre{white-space:pre-wrap;margin:6px 0 0}
 .asec textarea{width:100%;font:13px/1.55 var(--mono);resize:vertical}
 .asec .md{font-size:13px;line-height:1.6}
 .aform{display:grid;grid-template-columns:1fr 1fr;gap:6px}

@@ -3,6 +3,7 @@ const I18N = {
   de: {
     conflict_reload: "Verwerfen und neu laden",
     letter_unknown: "Diesen Brief gibt es nicht mehr.",
+    archive_draft: "In der Akte steht noch ungespeicherter Text. Erst dort „Fertig“ klicken, dann archivieren.", p_other: "Andere Fassung ansehen",
     unsaved_elsewhere: "Es gibt ungespeicherte Änderungen (Profil, Akte oder Sucheinstellungen). Sie gehen verloren. Trotzdem weiter?",
     p_conflict_draft: ". Dein offener Text steht noch im Feld; „Fertig“ ersetzt die andere Fassung.",
     n_reused: "Bewertung übernommen",
@@ -184,6 +185,7 @@ const I18N = {
   en: {
     conflict_reload: "Discard and reload",
     letter_unknown: "This letter no longer exists.",
+    archive_draft: "The dossier still has unsaved text. Click “Done” there first, then archive.", p_other: "Show the other version",
     unsaved_elsewhere: "There are unsaved changes (profile, dossier or search settings). They will be lost. Continue anyway?",
     p_conflict_draft: ". Your open text is still in the field; “Done” replaces the other version.",
     n_reused: "rating reused",

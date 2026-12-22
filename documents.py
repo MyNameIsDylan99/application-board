@@ -107,11 +107,12 @@ def json_text(obj, depth=0):
 
 
 def _plain(p):
-    """A text file as UTF-8 (with or without BOM), otherwise as Windows-1252."""
+    """A text file as UTF-8 (with or without BOM), otherwise as Windows-1252. A stray byte does not make a UTF-8 file one."""
     try:
         return p.read_text("utf-8-sig")
     except UnicodeDecodeError:
-        return p.read_text("cp1252", "replace")
+        s = p.read_text("utf-8-sig", "ignore")
+        return p.read_text("cp1252", "replace") if s.isascii() else s
 
 
 def text(root, p):
@@ -195,6 +196,8 @@ if __name__ == "__main__":  # self-test
     assert text(r, r / "li.zip") == "## Positions\n- Company Name: Acme | Title: Developer | Started On: Jan 2024", text(r, r / "li.zip")
     assert text(r, r / "cv.json") == "basics:\n  name: Zoë\nskills:\n  name: C#\n  keywords:\n    - Unity", text(r, r / "cv.json")
     (r / "bom.json").write_text('{"name": "Zoë"}', "utf-8-sig")
+    (r / "stray.txt").write_bytes("Müller aus Zürich".encode() + b"\x92")
+    assert _plain(r / "stray.txt") == "Müller aus Zürich"
     (r / "win.txt").write_bytes("Müller, Zürich".encode("cp1252"))
     assert text(r, r / "bom.json") == "name: Zoë" and text(r, r / "win.txt") == "Müller, Zürich", text(r, r / "win.txt")
     (r / "win.txt").write_text("changed", "utf-8")

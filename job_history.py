@@ -39,7 +39,7 @@ GRADES = {"A", "B", "C", "?"}
 # Same rule as normUrl in app.js, tests/links.json checks both.
 LINK = re.compile(r"(?:[a-z][a-z0-9+.-]*:)?//([^/?#]*)([^?#]*)\??([^#]*)", re.I)
 TRACKING = re.compile(r"(?:(?:utm|pk|mtm|hsa)_.*|trk|trkinfo|trackingid|refid|referrer|referer|source|src|gh_src|lever-source|lever-origin|[gdy]clid|gbraid|wbraid|"
-                      r"fbclid|msclkid|igshid|li_fat_id|mc_cid|mc_eid|mkt_tok|_hsenc|_hsmi|_ga|_gl)$", re.I)
+                      r"fbclid|msclkid|igshid|li_fat_id|mc_cid|mc_eid|mkt_tok|sessionid|jsessionid|phpsessid|tk|_hsenc|_hsmi|_ga|_gl)$", re.I)
 PORTAL = re.compile(r"(?:^|\.)(?:jobs\.ch|jobup\.ch|job-room\.ch|swissdevjobs\.ch|linkedin\.com|jobs\.express|arbeitnow\.com|himalayas\.app|jobicy\.com|"
                     r"remoteok\.com|weworkremotely\.com|workwithindies\.com|remotegamejobs\.com)$")  # the job is in the path there
 
