@@ -47,8 +47,8 @@ APPIMAGETOOL = ("https://github.com/AppImage/appimagetool/releases/download/1.9.
                 "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0")
 RUNTIME = ("https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64",
            "2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d")
-# parts of Python the board never uses
-UNUSED = ["include", "libs", "share", "tcl", "DLLs/tcl*", "DLLs/tk*", "DLLs/_tkinter*", "lib/tcl*", "lib/tk*", "lib/itcl*", "lib/thread*",
+# parts of Python the board never uses (Windows ignores case: lib/thread* would also delete Lib/threading.py)
+UNUSED = ["include", "libs", "share", "tcl", "DLLs/tcl*", "DLLs/tk*", "DLLs/_tkinter*", "lib/tcl*", "lib/tk*", "lib/itcl*", "lib/thread[0-9]*",
           "lib/libtcl*", "lib/libtk*", "lib/pkgconfig", "lib/python3*/lib-dynload/_tkinter*"] + [
           f"{lib}/{d}" for lib in ("Lib", "lib/python3*") for d in ("test", "idlelib", "tkinter", "turtledemo", "ensurepip", "site-packages/pip*")]
 
