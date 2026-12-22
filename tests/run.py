@@ -634,8 +634,43 @@ def run_api(a, data, tmp):
             arg = json.loads((tmp / "tb.json").read_text())
             check("mail opens in Thunderbird with the PDFs", r["attached"] and arg[0] == "-compose" and "to='hr@example.com'" in arg[1]
                   and Path(fj["files"]["cl_pdf"]).name.replace(" ", "%20") in arg[1], (r, arg))
+        finalize_tests(a, data, en, g["rel"], fj)
     else:
         print("  skip finalize (LibreOffice not found)")
+
+
+def finalize_tests(a, data, en, template, fj):
+    """After the first finalizing: content of the PDF, status, and that Word files edited by the user survive."""
+    import storage
+    from datetime import date
+    items = {i["path"]: i for i in a.call("/api/letters")}
+    hints = " ".join(fj["hints"])
+    check("finalizing sets the status and reports the date and the AI check", items[en]["status"] == "final" and "Datum im Brief auf heute" in hints
+          and "KI: Betreff zu lang" in hints and "ersetzt" not in hints, (items[en], hints))
+    if storage.tool("pdftotext"):
+        text = " ".join(subprocess.run([storage.tool("pdftotext"), "-layout", str(data / fj["files"]["cl_pdf"]), "-"], capture_output=True).stdout.decode("utf-8").split())
+        today = date.today()
+        month = "January February March April May June July August September October November December".split()[today.month - 1]
+        parts = ["Example Ltd", f"Bern, {today.day} {month} {today.year}", "Dear Ms Example", "Ich bewerbe mich auf die Stelle", "Ich freue mich auf ein Gespräch.", "Freundliche Grüsse"]
+        at = [text.find(x) for x in parts]
+        check("PDF has every part of the letter once and in order", -1 not in at and at == sorted(at) and all(text.count(x) == 1 for x in parts[1:]), (at, text))
+    docx, backups = data / fj["files"]["cl_docx"], data / "applications" / "_review" / "backups"
+
+    def again():
+        a.call("/api/finalize", {"path": en})
+        return " ".join(a.wait("finalize", en, 120).get("hints", []))
+    hints = again()
+    check("the board's own Word file is replaced without a backup", not list(backups.glob("*.docx")) and "ersetzt" not in hints, hints)
+    edited = docx.read_bytes() + b"edited"
+    docx.write_bytes(edited)
+    hints, saved = again(), list(backups.glob("*.docx"))
+    check("an edited Word file is kept as a backup, with a hint", len(saved) == 1 and saved[0].read_bytes() == edited and docx.read_bytes() != edited
+          and saved[0].relative_to(data).as_posix() in hints, (saved, hints))
+    listed = json.dumps([a.call("/api/templates")["list"], a.call("/api/documents"), [i.get("files") for i in a.call("/api/letters")]])
+    check("the backup is no template, document or attachment", saved and saved[0].name not in listed, listed)
+    (data / template).write_bytes(b"edited template")
+    new = a.call("/api/templates/generate", {"kind": "cover_letter", "layout": "classic"})["rel"]
+    check("generating a template keeps the existing one", new != template and (data / template).read_bytes() == b"edited template" and (data / new).is_file(), new)
 
 
 def start_server(data, tmp, name):

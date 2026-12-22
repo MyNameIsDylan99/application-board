@@ -1,6 +1,7 @@
 name: release
 # Push a tag like v0.5.0: the tests run and the installers are built, then they and a zip of the app (with a REPO file for
-# the update check) become a GitHub release.
+# the update check) become a GitHub release. A Mac image may be missing (no runner): "Re-run failed jobs" builds it and adds
+# it to the release.
 on:
   push:
     tags: ["v*"]
@@ -11,6 +12,7 @@ jobs:
     uses: ./.github/workflows/installers.yml
   release:
     needs: installers
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -40,4 +42,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          ls installers/*Setup.exe installers/*.AppImage  # fails when one of them is missing
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" installers/* --clobber
+            exit
+          fi
           gh release create "$GITHUB_REF_NAME" application-board-*.zip* installers/* --title "$GITHUB_REF_NAME" --notes "Windows: Setup.exe. Mac: the .dmg for Apple Silicon (M1 and newer) or Intel. Linux: the .AppImage. The first start is explained in docs/setup.md, the changes are in CHANGELOG.md. The .zip is for running it with your own Python."

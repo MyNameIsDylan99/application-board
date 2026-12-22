@@ -15,9 +15,11 @@ from pathlib import Path
 
 import ai
 import layout
+import storage
 import userprofile
 
 TYPES = ("feedback", "user", "project", "reference")
+FILE_NAME = re.compile(r"[a-z0-9_-]+\.md")
 
 
 def append(root, entry):
@@ -80,11 +82,12 @@ LANGUAGE_NAMES = {"de": "German", "en": "English"}
 def summarize(provider, root, rounds, memory, lang="de"):
     text = "\n\n".join(f"[{r.get('ts', '')[:10]}] {r.get('company', '')}\nFeedback: {r.get('feedback') or '(not stored)'}\n"
                        f"AI answer: {r.get('answer', '')}" for r in rounds)
-    mem = "\n\n".join(f"--- {m['file']} ---\n{m['content'][:2500]}" for m in memory)
+    mem = ai.clip("\n\n".join(f"--- {m['file']} ---\n{m['content']}" for m in memory), 40000, "memories")
+    cut = {m["file"] for m in memory if f"--- {m['file']} ---\n{m['content']}" not in mem}  # not shown in full: never replaced by a new text
     prof = userprofile.load(root)
     r = userprofile.rules(prof)
     out = ai.complete(provider, PROMPT.format(person=userprofile.person(prof), rules=f"- Writing rules:\n{r}\n" if r else "",
-                                              language=LANGUAGE_NAMES.get(lang, "German"), rounds=ai.clip(text, 60000, "rounds"), memory=ai.clip(mem, 40000, "memories") or "(none)"),
+                                              language=LANGUAGE_NAMES.get(lang, "German"), rounds=ai.clip(text, 60000, "rounds"), memory=mem or "(none)"),
                       max_tokens=6000, timeout=600, cwd=root, disallowed=["Bash", "Write", "Edit"])
     try:
         raw = ai.extract_json(out).get("learnings", [])
@@ -96,7 +99,7 @@ def summarize(provider, root, rounds, memory, lang="de"):
             continue
         kind = v.get("type") if v.get("type") in TYPES else "feedback"
         name = slug(v.get("name") or v.get("title") or "learning")
-        file = v.get("file") if re.fullmatch(r"[a-z0-9_]+\.md", str(v.get("file", ""))) else f"{kind}_{name.replace('-', '_')}.md"
+        file = v.get("file") if FILE_NAME.fullmatch(str(v.get("file", ""))) and v["file"] not in cut else f"{kind}_{name.replace('-', '_')}.md"
         suggestions.append({"file": file, "name": name, "title": str(v.get("title") or name).strip(), "type": kind,
                             "description": str(v.get("description", "")).strip(), "body": userprofile.ss(str(v["body"]).strip(), prof),
                             "sources": [str(q) for q in v.get("sources", []) if q][:8]})
@@ -110,20 +113,22 @@ def slug(s):
     return re.sub(r"[^a-z0-9]+", "-", s).strip("-")[:60] or "learning"
 
 
-def write(memdir, entries):
-    """Writes memory files and adds missing lines to MEMORY.md. Returns the names of the written files."""
+def write(memdir, entries, backups):
+    """Writes memory files (the old version of a file goes to the backups) and adds missing lines to MEMORY.md. Returns the names of the written files."""
     memdir.mkdir(parents=True, exist_ok=True)
     index = memdir / "MEMORY.md"
     idx = index.read_text("utf-8") if index.is_file() else ""
     new_lines, done = [], []
     for e in entries:
         file = str(e.get("file", ""))
-        if not re.fullmatch(r"[a-z0-9_]+\.md", file) or file == "MEMORY.md":
+        if not FILE_NAME.fullmatch(file) or file == "MEMORY.md":
             raise ValueError(f"File name not allowed: {file!r}")
         kind = e.get("type") if e.get("type") in TYPES else "feedback"
         desc = " ".join(str(e.get("description", "")).split()).replace('"', "'")
         text = (f"---\nname: {slug(e.get('name') or file[:-3])}\ndescription: \"{desc}\"\nmetadata:\n  type: {kind}\n"
                 f"  modified: {datetime.now().isoformat(timespec='seconds')}\n---\n\n{str(e.get('body', '')).strip()}\n")
+        if (memdir / file).is_file():
+            storage.backup(backups, memdir / file)
         (memdir / file).write_text(text, "utf-8")
         done.append(file)
         if f"({file})" not in idx:
@@ -157,14 +162,21 @@ if __name__ == "__main__":  # self-test in a temp folder, English and German lay
     mem = tmp / "mem"
     mem.mkdir()
     (mem / "MEMORY.md").write_text("- [Old](feedback_old.md) — x\n", "utf-8")
+    (mem / "feedback_old.md").write_text("old text", "utf-8")
     assert write(mem, [{"file": "feedback_new.md", "name": "New Rule", "title": "New", "description": "when", "body": "Rule.\n\n**Why:** x"},
-                       {"file": "feedback_old.md", "title": "Old", "description": "y", "body": "new"}]) == ["feedback_new.md", "feedback_old.md"]
+                       {"file": "feedback_old.md", "title": "Old", "description": "y", "body": "new"}], tmp / "bk") == ["feedback_new.md", "feedback_old.md"]
+    assert [b.read_text("utf-8") for b in (tmp / "bk").iterdir()] == ["old text"]
     idx = (mem / "MEMORY.md").read_text("utf-8")
     assert idx.count("feedback_old.md") == 1 and "[New](feedback_new.md) — when" in idx, idx
     assert "name: new-rule" in (mem / "feedback_new.md").read_text("utf-8")
     try:
-        write(mem, [{"file": "../x.md", "body": "b"}])
+        write(mem, [{"file": "../x.md", "body": "b"}], tmp / "bk")
         raise AssertionError("the path should have been rejected")
     except ValueError:
         pass
+    # a memory reaches the AI in full, its name may have hyphens; one that was cut is not replaced
+    prompts = []
+    ai.complete = lambda provider, prompt, **k: prompts.append(prompt) or json.dumps({"learnings": [{"file": f, "name": "x", "body": "b"} for f in ("cover-style.md", "z-cut.md")]})
+    got = summarize({}, tmp, [], [{"file": "cover-style.md", "content": "x" * 3000 + "LAST RULE"}, {"file": "z-cut.md", "content": "y" * 40000}])
+    assert "LAST RULE" in prompts[0] and "memories cut after" in prompts[0] and [v["file"] for v in got] == ["cover-style.md", "feedback_x.md"], got
     print("ok")

@@ -5,6 +5,7 @@ Everything that describes the person (name, town, e-mail, file names, writing ru
 style and search profile live) is stored there, not in the code. Missing file or fields fall back to the
 neutral values in DEFAULT. Paths under "files" are relative to the data folder.
 """
+import glob
 import json
 import re
 import unicodedata
@@ -273,9 +274,12 @@ def file_name(p, kind, company, mmyy):
     return p["file_names"][kind].format(name=_name_for_file(p), company=company, mmyy=mmyy)
 
 
-def prefix(p, kind):
-    """Fixed start of the file name up to {company}, used to find earlier files as templates."""
-    return p["file_names"][kind].split("{company}")[0].format(name=_name_for_file(p), mmyy="")
+def pattern(p, kind):
+    """Glob (without extension) for earlier files of this kind. What follows {company} only counts when it tells the kinds
+    apart ("{company}_CL_{name}"), so files with another ending or without a date are still found."""
+    head, tail = (glob.escape(x).format(name=_name_for_file(p), company="*", mmyy=d)
+                  for x, d in zip(p["file_names"][kind].split("{company}", 1), ("????", "*")))
+    return (head or "[!~]") + "*" + (tail + "*" if re.search(r"[^\W_]", tail) else "")  # ~: lock files of an open Word
 
 
 def own_mail(p, sender):
@@ -285,6 +289,7 @@ def own_mail(p, sender):
 
 
 if __name__ == "__main__":  # self-test, English and German layout
+    import fnmatch
     import tempfile
     d = Path(tempfile.mkdtemp())
     empty = load(d)
@@ -294,7 +299,12 @@ if __name__ == "__main__":  # self-test, English and German layout
     p = load(d)
     assert p["files"] == {**layout.get(d).profile_files, "style": "x/style.md"}, p["files"]
     assert file_name(p, "cover_letter", "ACME", "1126") == "CL_Zoe_Mueller_ACME_1126", file_name(p, "cover_letter", "ACME", "1126")
-    assert prefix(p, "cv") == "CV_Zoe_Mueller_"
+    assert pattern(p, "cv") == "CV_Zoe_Mueller_*"
+    for names, glb, yes, no in (("{mmyy}_CL_{name}_{company}", "????_CL_Zoe_Mueller_*", "1226_CL_Zoe_Mueller_ACME", "1226_CV_Zoe_Mueller_ACME"),
+                                ("{company}_CL_{name}", "[!~]*_CL_Zoe_Mueller*", "ACME_CL_Zoe_Mueller", "ACME_CV_Zoe_Mueller"),
+                                ("[x] {company}_{mmyy}", "[[]x] *", "[x] ACME_1226", "x ACME_1226")):
+        got = pattern({**p, "file_names": {"cover_letter": names}}, "cover_letter")
+        assert got == glb and fnmatch.fnmatchcase(yes, got) and not fnmatch.fnmatchcase(no, got), (names, got)
     assert rules(p) == "- No dashes" and ss("Grüße", p) == "Grüsse"
     assert own_mail(p, "Zoë Müller <zoe@x.ch>") and not own_mail(p, "HR <hr@acme.ch>")
     q = save(d, {"phone": "+41 1", "rules": ["a", ""], "file_names": {"cover_letter": "Letter_{company}", "cv": "CV_{name}_{company}"}})

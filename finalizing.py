@@ -24,11 +24,14 @@ import userprofile
 
 MONTHS_DE = "Januar|Februar|März|Maerz|April|Mai|Juni|Juli|August|September|Oktober|November|Dezember"
 MONTHS_EN = "January|February|March|April|May|June|July|August|September|October|November|December"
-DATE = re.compile(rf"\b\d{{1,2}}\.?\s+(?:{MONTHS_DE}|{MONTHS_EN})\s+\d{{4}}\b|\b\d{{1,2}}\.\d{{1,2}}\.\d{{2,4}}\b")
+MONTH = rf"(?:{MONTHS_DE}|{MONTHS_EN}|(?:Jan|Feb|Mär|Mrz|Mar|Apr|Jun|Jul|Aug|Sept?|Okt|Oct|Nov|Dez|Dec)\b\.?)"
+# 9. November 2026, 9 November 2026, 9th November 2026 | November 9, 2026 | 09.11.2026 | 09/11/2026 | 2026-11-09
+DATE = re.compile(rf"\b\d{{1,2}}(?:\.\s*|(?:st|nd|rd|th)?\s+){MONTH},?\s+\d{{4}}\b|\b{MONTH}\s+\d{{1,2}}(?:st|nd|rd|th)?(?:,\s*|\s+)\d{{4}}\b"
+                  r"|\b\d{1,2}\.\d{1,2}\.\d{2,4}\b|\b\d{1,2}/\d{1,2}/\d{4}\b|\b\d{4}-\d{2}-\d{2}\b")
 LEGAL_FORM = re.compile(r"&\s*Cie\.?|\b(?:AG|GmbH|SA|Sagl|Ltd|Inc|LLC|KG)\b\.?")
 SCRIPT = Path(__file__).resolve().parent / "finalize.py"
-# Date line in the letter: "<town>, 12. November 2026" or "<town>, 12 November 2026", any town
-DATE_LINE = rf"^([^\n,#*]{{1,60}},[ \t]*)(?:{DATE.pattern})[ \t]*$"
+# Date line in the letter: "<town>, 12. November 2026", "<town>, den 12. November 2026" or only the date, any town
+DATE_LINE = re.compile(rf"^((?:[^\n,#*]{{1,60}},[ \t]*)?(?:den[ \t]+)?)({DATE.pattern})[ \t]*$", re.M)
 
 CHECK_PROMPT = """You are the final check of a cover letter that was just exported as PDF.
 Compare the PDF text with the Markdown original and check:
@@ -58,6 +61,9 @@ TEXT = {
            "paragraph": "Absatz fehlt oder ist abgeschnitten: {start} ...", "sz": 'Brief enthält "ß".',
            "cv_empty": "Lebenslauf-PDF ist leer.", "no_cv": "Info: Keine Lebenslauf-Vorlage, nur das Anschreiben erzeugt.",
            "subject": "Info: Betreff ergänzt ({subject}).", "date": "Info: Datum im Brief auf heute gesetzt ({line}).",
+           "no_date_line": "Datumszeile nicht erkannt, sie wurde nicht auf heute gesetzt: {line}",
+           "no_date": "Im Brief fehlt die Datumszeile an der dritten Stelle, dort steht: {line}. Reihenfolge der Blöcke: dein Absender, Empfänger, Datum, Betreff, Anrede.",
+           "replaced": "Info: Eine Word-Datei wurde ersetzt, die du vielleicht bearbeitet hast. Die alte Fassung liegt in {path}.",
            "ai": "KI: {p}", "ai_json": "KI-Prüfung lieferte kein JSON: {out}", "ai_failed": "KI-Prüfung nicht möglich: {e}",
            "no_cl": "Keine Anschreiben-Vorlage: im Tab Profil unter Vorlagen eine erzeugen oder hochladen",
            "missing": "Nicht erzeugt: {files}",
@@ -68,6 +74,9 @@ TEXT = {
            "paragraph": "Paragraph missing or cut off: {start} ...", "sz": 'Letter contains "ß".',
            "cv_empty": "CV PDF is empty.", "no_cv": "Info: No CV template, only the cover letter was created.",
            "subject": "Info: Subject line added ({subject}).", "date": "Info: Date in the letter set to today ({line}).",
+           "no_date_line": "Date line not recognized, it was not set to today: {line}",
+           "no_date": "The date line is missing at the third place of the letter, found there: {line}. Order of the blocks: your sender details, recipient, date, subject, salutation.",
+           "replaced": "Info: A Word file you may have edited was replaced. The old version is in {path}.",
            "ai": "AI: {p}", "ai_json": "AI check returned no JSON: {out}", "ai_failed": "AI check not possible: {e}",
            "no_cl": "No cover letter template: create or upload one in the Profile tab under Templates",
            "missing": "Not created: {files}",
@@ -93,11 +102,10 @@ def language(md_text):
 # ponytail: a token check, not understanding; misses invented facts in plain words ("three years").
 FACT = re.compile(r"\d+(?:[.,'’]\d+)*\s?%?|\b[A-Z][A-Za-z]*[A-Z0-9+#][\w+#.]*|\b[A-Z]{2,}\b")
 NAME_EN = re.compile(r"(?<=[a-z,;:] )[A-Z][a-z]{2,}")  # English: a capitalized word inside a sentence is a name
-ISO_DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b|\b(?:" + MONTHS_EN + r")\s+\d{1,2},\s*\d{4}\b")
 
 
 def _facts(text, names=False):
-    out, text = {}, ISO_DATE.sub(" ", DATE.sub(" ", text))
+    out, text = {}, DATE.sub(" ", text)
     body = "\n".join(x for x in text.splitlines() if x.rstrip().endswith((".", "!", "?")))  # sentences, not heading, address, salutation
     for m in [*FACT.finditer(text), *(NAME_EN.finditer(body) if names else [])]:
         s = m.group(0).strip().rstrip(".,")
@@ -113,7 +121,9 @@ def unverified(new, sources, before=""):
     known, src = {**_facts(sources), **_facts(before)}, (sources + "\n" + before).lower()
     start = finalize.letter_start(new)
     letter = new[max(start, 0):]
-    return [s for k, s in _facts(letter, language(new) == "en").items() if k not in known and (k[0].isdigit() or k not in src)][:15]
+    # whole words only (SAP is not in "disappear"); a plural s or a version number may follow (PDFs, HTML5)
+    in_src = lambda k: re.search(rf"(?<!\w){re.escape(k)}s?(?![^\W\d_])", src)
+    return [s for k, s in _facts(letter, language(new) == "en").items() if k not in known and (k[0].isdigit() or not in_src(k))][:15]
 
 
 def new_sentences(new, before):
@@ -176,8 +186,7 @@ def template(root, prof, kind, lang, exclude_dir):
     chosen = (prof.get("templates") or {}).get(kind)
     if chosen and (root / chosen).is_file():
         return root / chosen
-    prefix = userprofile.prefix(prof, kind)
-    candidates = [p for p in layout.get(root).apps.glob(f"*/{prefix}*.docx") if p.parent != exclude_dir]
+    candidates = [p for p in layout.get(root).apps.glob(f"*/{userprofile.pattern(prof, kind)}.docx") if p.parent != exclude_dir]
     if not candidates:
         return None
 
@@ -221,7 +230,8 @@ def checks(cl_pdf, cv_pdf, letter, md_text, prof=None, ui="de"):
     dates = DATE.findall(text)
     if len(dates) != 1:
         hints.append(_t(ui, "dates", n=len(dates), found=", ".join(dates) or _t(ui, "none")))
-    if letter["date_line"].split(",")[-1].strip() not in flat:
+    d = DATE.search(letter["date_line"])
+    if _norm(d.group(0) if d else letter["date_line"]) not in flat:
         hints.append(_t(ui, "date_missing", line=letter["date_line"]))
     for line in letter["recipient_lines"][:1] + [letter["subject"], letter["salutation"]]:
         if line and _norm(line) not in flat:
@@ -250,18 +260,29 @@ def ai_check(provider, md_text, pdf_text, root, prof=None, ui="de"):
     return [_t(ui, "ai", p=p) for p in problems if isinstance(p, str) and p.strip()]
 
 
+def _date_line(letter):
+    """Match of the date line, only before the salutation (heading, sender, recipient, date): a date in the running text stays."""
+    ends = [m.end() for m in re.finditer(r"\n[ \t]*\n\s*", letter)][:4]
+    return DATE_LINE.search(letter[:ends[-1]] if ends else letter)
+
+
 def set_date_today(md_text, lang):
     """Sets the date line of the letter to today ("<town>, 11. November 2026"), because the letter goes out
     on the day it is finalized. Returns (text, changed)."""
     today = date.today()
-    if lang == "en":
+    i = finalize.letter_start(md_text)
+    head, letter = md_text[:i], md_text[i:]
+    m = _date_line(letter)
+    if not m:
+        return md_text, False
+    if m.group(2)[0].isalpha():  # "November 9, 2026" keeps its form
+        new = f"{MONTHS_EN.split('|')[today.month - 1]} {today.day}, {today.year}"
+    elif lang == "en":
         new = f"{today.day} {MONTHS_EN.split('|')[today.month - 1]} {today.year}"
     else:
         new = f"{today.day}. {MONTHS_DE.replace('|Maerz', '').split('|')[today.month - 1]} {today.year}"
-    i = finalize.letter_start(md_text)
-    head, letter = md_text[:i], md_text[i:]
-    letter2, n = re.subn(DATE_LINE, lambda m: m.group(1) + new, letter, count=1, flags=re.M)
-    return head + letter2, n == 1 and letter2 != letter
+    letter2 = letter[:m.start(2)] + new + letter[m.end():]
+    return head + letter2, letter2 != letter
 
 
 def add_subject(md_text, lang):
@@ -270,8 +291,9 @@ def add_subject(md_text, lang):
     i = finalize.letter_start(md_text)
     head, letter = md_text[:i], md_text[i:]
     title = re.search(r"^\*\*(?:Titel|Title):\*\*\s*(.+)$", head, re.M)
-    m = re.search(DATE_LINE[:-1] + r"\n\s*\n(\*\*)?", letter, re.M)
-    if not title or not m or m.group(2):
+    d = _date_line(letter)
+    m = d and re.compile(r"\n\s*\n(\*\*)?").match(letter, d.end())
+    if not title or not m or m.group(1):
         return md_text, False
     t = re.sub(r"\s*[–—-]\s*(?=\d)", " to " if lang == "en" else " bis ", title.group(1).strip())  # no dashes in the letter
     line = f"**Application for the position of {t}**" if lang == "en" else f"**Bewerbung als {t}**"
@@ -288,7 +310,10 @@ def finalize_letter(root, md, provider=None, ui="de"):
     md_text, subject_added = add_subject(md_text, language(md_text))
     if date_changed or subject_added:
         md.write_text(md_text, "utf-8")
-    letter = finalize.parse_letter_markdown(md_text)  # raises early when the letter part does not fit
+    try:
+        letter = finalize.parse_letter_markdown(md_text)  # raises early when the letter part does not fit
+    except finalize.NoDateError as e:
+        raise ValueError(_t(ui, "no_date", line=str(e)[:80]))
     lang = language(md_text)
     short, mmyy = short_name(md), date.today().strftime("%m%y")
     cl_template = template(root, prof, "cover_letter", lang, md.parent)
@@ -314,6 +339,9 @@ def finalize_letter(root, md, provider=None, ui="de"):
         hints.insert(0, _t(ui, "subject", subject=letter["subject"]))
     if date_changed:
         hints.insert(0, _t(ui, "date", line=letter["date_line"]))
+    if not _date_line(md_text[finalize.letter_start(md_text):]):
+        hints.insert(0, _t(ui, "no_date_line", line=letter["date_line"]))
+    hints += [_t(ui, "replaced", path=x) for x in re.findall(r"^Backup: (.+)$", r.stdout, re.M)]
     if provider:
         try:
             hints += ai_check(provider, md_text, pdf_text, root, prof, ui)
@@ -348,4 +376,40 @@ if __name__ == "__main__":  # self-test without files
     assert unverified(en, "profile: Unity") == ["Google"], unverified(en, "profile: Unity")
     assert new_sentences(en, en.replace(" and at Unity", "")) == ["I worked at Google and at Unity."]
     assert ai_facts({"type": "cli", "cmd": "echo '{\"claims\": [\"Google is not in the profile\"]}'"}, en, "", "x", None) == ["Google is not in the profile"]
+    # date forms: all are set to today, only in the date line, never in the running text
+    now = date.today()
+    de, us = f"{now.day}. {MONTHS_DE.replace('|Maerz', '').split('|')[now.month - 1]} {now.year}", f"{MONTHS_EN.split('|')[now.month - 1]} {now.day}, {now.year}"
+    form = "# Bewerbungsschreiben\n\nIch\n\nMuster AG\n\n{}\n\nSehr geehrte\n\nSeither,\nBern, 1. Mai 2020\n\nGruss\nIch"
+    for old, want in (("Bern, den 9. November 2025", "Bern, den " + de), ("Bern, 9. Nov. 2025", "Bern, " + de), ("9.11.2025", de), ("Bern, 2025-11-09", "Bern, " + de),
+                      ("Bern, December 22, 2025", "Bern, " + us), ("Bern, Dec 22nd, 2025", "Bern, " + us)):
+        assert set_date_today(form.format(old), "de") == (form.format(want), True), (old, set_date_today(form.format(old), "de"))
+    assert set_date_today(form.format("Bern, 9th November 2025"), "en")[1]
+    assert set_date_today(form.format("Bern, im November 2025"), "de") == (form.format("Bern, im November 2025"), False)
+    t, ok = add_subject("**Title:** Dev\n" + form.format("Bern, December 22, 2025"), "en")
+    assert ok and "2025\n\n**Application for the position of Dev**\n\nSehr" in t, t
+    assert finalize.parse_letter_markdown(form.format("Bern, im November 2025"))["date_line"] == "Bern, im November 2025"
+    for found in ("**Bewerbung als Dev (80 bis 100%)**", "Sehr geehrte Frau X"):  # the sender block is missing
+        try:
+            finalize.parse_letter_markdown(form.format(found))
+            raise AssertionError("accepted without a date")
+        except finalize.NoDateError:
+            pass
+    # skills hidden inside other words are not backed by the posting
+    src = "disappear, enterprise, laws, PDFs, HTML5, C#/.NET"
+    assert unverified("# Cover Letter\n\nI know SAP, ERP, AWS, PDF, HTML and C#.\n", src) == ["SAP", "ERP", "AWS"], unverified("# Cover Letter\n\nI know SAP, ERP, AWS, PDF, HTML and C#.\n", src)
+    # template choice: the letter's language first, then the newest; with every file name pattern, never a CV for a letter
+    import tempfile
+    for cl, cv in (("CL_{name}_{company}_{mmyy}", "CV_{name}_{company}_{mmyy}"), ("{mmyy}_CL_{name}_{company}", "{mmyy}_CV_{name}_{company}"), ("{company}_CL_{name}", "{company}_CV_{name}")):
+        root = Path(tempfile.mkdtemp())
+        prof = {"name": "Zoe", "file_names": {"cover_letter": cl, "cv": cv}}
+        assert template(root, prof, "cover_letter", "de", root) is None
+        for age, (company, kind, body) in enumerate((("Neu", "cv", "x"), ("Neu", "cover_letter", "Dear"), ("Mitte", "cover_letter", "Hallo"), ("Alt", "cover_letter", "Hallo"))):
+            f = layout.get(root).apps / company / (userprofile.file_name(prof, kind, company, "1126") + ".docx")
+            f.parent.mkdir(parents=True, exist_ok=True)
+            with zipfile.ZipFile(f, "w") as z:
+                z.writestr("word/document.xml", body)
+            os.utime(f, (1e9 - age, 1e9 - age))
+        pick = lambda lang, skip="x": template(root, prof, "cover_letter", lang, layout.get(root).apps / skip).parent.name
+        assert (pick("de"), pick("en"), pick("de", "Mitte")) == ("Mitte", "Neu", "Alt"), (cl, pick("de"), pick("en"))
+        assert template(root, prof, "cover_letter", "en", root).name == userprofile.file_name(prof, "cover_letter", "Neu", "1126") + ".docx"
     print("ok")
