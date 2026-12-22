@@ -13,15 +13,15 @@ Object.assign(I18N.de, {
   k_json: "Als JSON bearbeiten (nur die Abweichungen vom Standard)", k_json_apply: "JSON übernehmen", k_conflict: "Gleiche Taste wie", k_bad: "Unbekannte Taste",
   k_vim_note: "Ohne Vim-Modus gelten nur Tasten mit Ctrl, Alt oder Cmd, Sondertasten (Pfeile, Enter, Esc) und ?.",
   k_ex: "Vim-Befehle im Editor", kc_global: "Überall", kc_list: "Bewerbungen (Liste)", kc_editor: "Editor (Vim, Normalmodus)", kc_jobs: "Stellensuche",
-  kc_pipeline: "Pipeline", kc_settings: "Einstellungen, Wissen, Profil", kc_diff: "Änderungsansicht",
+  kc_pipeline: "Fortschritt", kc_settings: "Einstellungen, Was die KI gelernt hat, Profil", kc_diff: "Änderungsansicht",
   kg_u: "Umschalten", kg_w: "Fenster", kg_b: "Bewerbung", kg_a: "KI", kg_s: "Suchen", kg_f: "Neu", kg_n: "Markierungen", kg_g: "Gehe zu", kg_more: "weitere",
-  ka_palette: "Befehlspalette", ka_save: "Speichern", ka_help: "Tastenhilfe", ka_close: "Hilfe schliessen", ka_v1: "Bewerbungen", ka_v2: "Stellensuche", ka_v3: "Wissen",
-  ka_v4: "Pipeline", ka_v5: "Profil", ka_vs: "Einstellungen", ka_vnext: "Nächster Bereich", ka_vprev: "Voriger Bereich", ka_p1: "Zur Liste", ka_p2: "Zum Brief",
+  ka_palette: "Alles durchsuchen", ka_save: "Speichern", ka_help: "Tastenhilfe", ka_close: "Hilfe schliessen", ka_v1: "Bewerbungen", ka_v2: "Stellensuche", ka_v3: "Was die KI gelernt hat",
+  ka_v4: "Fortschritt", ka_v5: "Profil", ka_vs: "Einstellungen", ka_vnext: "Nächster Bereich", ka_vprev: "Voriger Bereich", ka_p1: "Zur Liste", ka_p2: "Zum Brief",
   ka_p3: "Zum Feedback", ka_pn: "Nächstes Panel", ka_pl: "Panel links", ka_pd: "Panel unten", ka_pu: "Panel oben", ka_pr: "Panel rechts", ka_max: "Panel maximieren oder wiederherstellen",
   ka_hide: "Panel ausblenden", ka_reset: "Layout zurücksetzen", ka_wrap: "Zeilenumbruch umschalten", ka_numbers: "Zeilennummern umschalten",
   ka_spell: "Rechtschreibprüfung umschalten", ka_theme: "Hell oder dunkel", ka_live: "Live-Ansicht oder Rohtext", ka_new: "Neue Bewerbung", ka_next: "Nächste Bewerbung",
   ka_prev: "Vorige Bewerbung", ka_first: "Erste Bewerbung", ka_last: "Letzte Bewerbung", ka_edit: "Brief bearbeiten", ka_fb: "Feedback bearbeiten",
-  ka_apply: "Feedback umsetzen", ka_diff: "Änderung von Claude", ka_final: "Finalisieren", ka_sent: "Als abgeschickt markieren", ka_back: "Einen Status zurück",
+  ka_apply: "Feedback umsetzen", ka_diff: "Änderung von Claude", ka_final: "PDF erstellen", ka_sent: "Als abgeschickt markieren", ka_back: "Einen Status zurück",
   ka_link: "Anzeige öffnen", ka_preview: "Vorschau", ka_reload: "Neu laden", ka_search: "Liste filtern", ka_versions: "Frühere Fassungen", ka_pin: "Anpinnen oder lösen",
   ka_archive: "Archivieren", ka_nohl: "Suchmarkierungen entfernen", ka_explorer: "Zur Liste", ka_jsearch: "Stellen filtern", ka_preload: "Neu laden",
   ka_agenda: "Board oder Agenda", ka_dclose: "Akte schliessen", ka_sclose: "Zurück zur Übersicht", ka_diffclose: "Schliessen",
@@ -32,15 +32,15 @@ Object.assign(I18N.en, {
   k_json: "Edit as JSON (only the differences from the default)", k_json_apply: "Apply JSON", k_conflict: "Same key as", k_bad: "Unknown key",
   k_vim_note: "Without Vim mode only keys with Ctrl, Alt or Cmd, special keys (arrows, Enter, Esc) and ? work.",
   k_ex: "Vim commands in the editor", kc_global: "Everywhere", kc_list: "Applications (list)", kc_editor: "Editor (Vim, normal mode)", kc_jobs: "Job search",
-  kc_pipeline: "Pipeline", kc_settings: "Settings, knowledge, profile", kc_diff: "Change view",
+  kc_pipeline: "Progress", kc_settings: "Settings, What the AI learned, profile", kc_diff: "Change view",
   kg_u: "Toggle", kg_w: "Window", kg_b: "Application", kg_a: "AI", kg_s: "Search", kg_f: "New", kg_n: "Highlights", kg_g: "Go to", kg_more: "more",
-  ka_palette: "Command palette", ka_save: "Save", ka_help: "Key help", ka_close: "Close help", ka_v1: "Applications", ka_v2: "Job search", ka_v3: "Knowledge",
-  ka_v4: "Pipeline", ka_v5: "Profile", ka_vs: "Settings", ka_vnext: "Next area", ka_vprev: "Previous area", ka_p1: "To the list", ka_p2: "To the letter",
+  ka_palette: "Search everything", ka_save: "Save", ka_help: "Key help", ka_close: "Close help", ka_v1: "Applications", ka_v2: "Job search", ka_v3: "What the AI learned",
+  ka_v4: "Progress", ka_v5: "Profile", ka_vs: "Settings", ka_vnext: "Next area", ka_vprev: "Previous area", ka_p1: "To the list", ka_p2: "To the letter",
   ka_p3: "To the feedback", ka_pn: "Next panel", ka_pl: "Panel left", ka_pd: "Panel below", ka_pu: "Panel above", ka_pr: "Panel right", ka_max: "Maximize or restore panel",
   ka_hide: "Hide panel", ka_reset: "Reset layout", ka_wrap: "Toggle line wrap", ka_numbers: "Toggle line numbers",
   ka_spell: "Toggle spell check", ka_theme: "Light or dark", ka_live: "Live view or raw text", ka_new: "New application", ka_next: "Next application",
   ka_prev: "Previous application", ka_first: "First application", ka_last: "Last application", ka_edit: "Edit letter", ka_fb: "Edit feedback",
-  ka_apply: "Apply feedback", ka_diff: "Change by Claude", ka_final: "Finalize", ka_sent: "Mark as sent", ka_back: "One status back",
+  ka_apply: "Apply feedback", ka_diff: "Change by Claude", ka_final: "Create PDF", ka_sent: "Mark as sent", ka_back: "One status back",
   ka_link: "Open posting", ka_preview: "Preview", ka_reload: "Reload", ka_search: "Filter list", ka_versions: "Earlier versions", ka_pin: "Pin or unpin",
   ka_archive: "Archive", ka_nohl: "Remove search highlights", ka_explorer: "To the list", ka_jsearch: "Filter jobs", ka_preload: "Reload",
   ka_agenda: "Board or agenda", ka_dclose: "Close dossier", ka_sclose: "Back to the overview", ka_diffclose: "Close",
@@ -117,7 +117,7 @@ const ACTIONS = [
   ["jobs.search", "jobs", "ka_jsearch", ["/", "<leader>/"], () => { setPane("results"); $("#jText").focus(); $("#jText").select(); }],
   ["pipeline.reload", "pipeline", "ka_preload", ["r"], () => loadPipe()],
   ["pipeline.agenda", "pipeline", "ka_agenda", ["a"], () => { pview = pview === "board" ? "agenda" : "board"; renderPipe(); }],
-  ["pipeline.close", "pipeline", "ka_dclose", ["<Esc>"], () => closeDossier(), {when: () => !!dossier}],
+  ["pipeline.close", "pipeline", "ka_dclose", ["<Esc>"], () => closeMenu() || closeDossier(), {when: () => !!dossier}],
   ["settings.close", "settings", "ka_sclose", ["q", "<Esc>"], () => closeSettings()],
   ["diff.close", "diff", "ka_diffclose", ["<Esc>", "q"], () => $("#diff").classList.remove("on")],
 ].map(([id, ctx, desc, keys, run, o = {}]) => ({id, ctx, desc, keys, run, ...o}));
@@ -191,6 +191,9 @@ function buildBindings() {
 }
 const plain = tok => tok.length === 1;  // a printable key without modifier
 const modded = tok => /^<[CAD]-/.test(tok);
+// does a key work with the current settings? Single letters need Vim mode, the leader key the advanced options
+const usable = (first, a) => (S.advanced || first !== leaderTok()) && (S.vim || !plain(first) || first === "?" || a.ctx === "settings");
+const usableKeys = a => keysOf(a).filter(k => { const s = parseSeq(k); return !s || usable(s[0], a); });
 // which bindings may fire for this event
 function eligible(e) {
   if ($("#palette").classList.contains("on")) return {list: []};
@@ -212,7 +215,7 @@ function eligible(e) {
     const first = b.seq[0];
     if ((inField || overlay || (cm && !cmOk)) && !modded(first)) return false;  // typing stays typing
     if (cm && cmOk && b.a.ctx === "global" && !modded(first) && first !== leader) return false;  // Vim keeps its own keys
-    if (!S.vim && plain(first) && first !== "?" && b.a.ctx !== "settings") return false;
+    if (!usable(first, b.a)) return false;
     return !b.a.when || b.a.when();
   }).sort((x, y) => !!y.a.always - !!x.a.always || ctxs.indexOf(x.a.ctx) - ctxs.indexOf(y.a.ctx));
   return {list, cm: cmOk ? cm : null};
@@ -273,13 +276,13 @@ function renderHelp() {
   const el = $("#hkeys");
   if (!el) return;
   el.innerHTML = KEY_CONTEXTS.map(c => {
-    const rows = ACTIONS.filter(a => a.ctx === c && keysOf(a).length).map(a =>
-      `<div>${keysOf(a).map(k => `<kbd>${esc(parseSeq(k) ? showSeq(parseSeq(k)) : k)}</kbd>`).join("")}<span>${esc(t(a.desc))}</span></div>`).join("");
+    const rows = ACTIONS.filter(a => a.ctx === c && usableKeys(a).length).map(a =>
+      `<div>${usableKeys(a).map(k => `<kbd>${esc(parseSeq(k) ? showSeq(parseSeq(k)) : k)}</kbd>`).join("")}<span>${esc(t(a.desc))}</span></div>`).join("");
     return rows ? `<section><h3>${esc(t("kc_" + c))}</h3>${rows}</section>` : "";
   }).join("");
 }
 // the first key of an action, for the command palette
-function keyHint(id) { const k = ACTION[id] && keysOf(ACTION[id])[0]; const s = k && parseSeq(k); return s ? showSeq(s) : ""; }
+function keyHint(id) { const k = ACTION[id] && usableKeys(ACTION[id])[0]; const s = k && parseSeq(k); return s ? showSeq(s) : ""; }
 
 // ---------- Settings: Keyboard ----------
 function conflicts() {

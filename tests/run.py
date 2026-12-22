@@ -25,13 +25,14 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
+from email.utils import formatdate
 from pathlib import Path
 
 APP = Path(__file__).resolve().parents[1]
 # every process started by the tests gets its own config folder: never the real settings, keys or mail index
 os.environ["APPLICATION_BOARD_CONFIG"] = tempfile.mkdtemp(prefix="application-board-test-config-")
 os.environ.pop("BEWERBUNGS_BOARD_CONFIG", None)
-MODULES = ["storage", "ai", "userprofile", "documents", "templates", "thunderbird", "learnings", "pipeline", "finalizing", "sources", "jobsexpress", "jobsearch", "guide"]
+MODULES = ["storage", "ai", "userprofile", "documents", "templates", "thunderbird", "penguinmail", "mailapps", "learnings", "pipeline", "finalizing", "sources", "jobsexpress", "jobsearch", "guide"]
 FAILED = []
 
 LETTER_DE = """# Infos zur Jobausschreibung
@@ -93,7 +94,7 @@ elif "FEEDBACK ROUNDS" in p:
 elif "final check" in p:
     print(json.dumps({"probleme": ["Betreff zu lang"]}))
 elif "You rate a job posting" in p:
-    print(json.dumps({"note": "B", "score": 6, "pros": "x", "gaps": "y"}))
+    print(json.dumps({"note": "B", "score": 6, "pros": "x", "gaps": "y", "pay": [60000, 70000]}))
 elif "job interview" in p:
     print("### About\n- x")
 elif "goes with the application" in p:
@@ -325,6 +326,36 @@ def git_in(d, *args):
     return subprocess.run(["git", "-C", str(d), *args], capture_output=True, text=True, encoding="utf-8").stdout
 
 
+def evolution_test(a, tmp):
+    """Reading from and writing with a fake Evolution, and a mail site that takes no attachments."""
+    evo = tmp / "bin" / "evolution"
+    shutil.copy(tmp / "bin" / "thunderbird", evo)
+    box = tmp / "home" / ".cache/evolution/mail/acc/folders/INBOX/cur/3d"
+    box.mkdir(parents=True)
+    (box / "7").write_bytes(f"From: Eva <eva@evofirma.ch>\r\nSubject: Einladung Evo\r\nDate: {formatdate()}\r\nMessage-ID: <evo@x>\r\n\r\nBis bald\r\n".encode())
+    st = a.call("/api/settings", {"mail_app": "evolution"})
+    check("Evolution found, others listed", st["mailapp"] == "Evolution" and st["mailattach"] and ["evolution", "Evolution", True] in st["mailapps"] and len(st["mailapps"]) == 9, st.get("mailapps"))
+    hits = a.call("/api/thunderbird?q=evofirma")["hits"]
+    check("Evolution mail found", [h["subject"] for h in hits] == ["Einladung Evo"], hits)
+    ev = a.call("/api/eml", {"token": hits[0]["token"]}) if hits else {}
+    check("Evolution mail read", ev.get("title") == "Einladung Evo" and "Bis bald" in ev.get("text", ""), ev)
+    check("a path is not a mail token", a.call("/api/eml", {"token": "ev:/etc/hostname"}).get("_status", 200) >= 400)
+    (tmp / "tb.json").unlink(missing_ok=True)
+    rel = a.call("/api/letters")[0]["path"]
+    a.call("/api/compose", {"path": rel, "to": "hr@example.com", "subject": "A & B", "body": "Hello"})
+    for _ in range(40):
+        if (tmp / "tb.json").is_file() and (tmp / "tb.json").read_text():
+            break
+        time.sleep(0.1)
+    check("mail opens in Evolution", (tmp / "tb.json").is_file() and json.loads((tmp / "tb.json").read_text()) == ["mailto:hr@example.com?subject=A%20%26%20B&body=Hello"])
+    (tmp / "tb.json").unlink(missing_ok=True)
+    gm = a.call("/api/settings", {"mail_app": "gmail"})
+    check("Gmail opens drafts without attachments and reads the local programs", (gm["mailapp"], gm["mailopen"], gm["mailattach"]) == ("Gmail", True, False)
+          and a.call("/api/thunderbird?q=evofirma")["total"] == 1, gm["mailapp"])
+    evo.unlink()
+    a.call("/api/settings", {"mail_app": "thunderbird"})
+
+
 def demo_folder(tmp):
     data = tmp / "data"
     shutil.copytree(APP / "example" / "de", data)
@@ -382,8 +413,12 @@ def api_tests(tmp):
     fake = tmp / "bin" / "thunderbird"
     fake.write_text(f"#!{sys.executable}\nimport sys, json\nopen({str(tmp / 'tb.json')!r}, 'w').write(json.dumps(sys.argv[1:]))\n")
     fake.chmod(0o755)
+    opener = tmp / "bin" / ("open" if sys.platform == "darwin" else "xdg-open")  # and a fake file manager
+    opener.write_text(f"#!{sys.executable}\nimport sys\nopen({str(tmp / 'opened.txt')!r}, 'w').write(sys.argv[1])\n")
+    opener.chmod(0o755)
     env = {**os.environ, "APPLICATION_BOARD_CONFIG": str(cfg), "HOME": str(tmp / "home"),  # HOME: no real Claude memory, no Thunderbird
            "PATH": f"{tmp / 'bin'}{os.pathsep}{os.environ.get('PATH', '')}"}
+    env = {k: v for k, v in env.items() if k not in ("XDG_CACHE_HOME", "XDG_DATA_HOME")}
     (tmp / "home").mkdir()
     server = subprocess.Popen([sys.executable, str(APP / "server.py"), str(port)], env=env, stdout=open(tmp / "server.log", "w"), stderr=subprocess.STDOUT)
     a = Api(port)
@@ -395,10 +430,42 @@ def api_tests(tmp):
             except OSError:
                 time.sleep(0.25)
         run_api(a, data, tmp)
+        quit_test(server, port, env)
     finally:
         server.terminate()
         server.wait(5)
     return port, data, cfg, env
+
+
+def quit_test(server, port, env):
+    """--quit stops the running board."""
+    r = subprocess.run([sys.executable, str(APP / "server.py"), str(port), "--quit"], env=env, capture_output=True, text=True, timeout=20)
+    try:
+        code = server.wait(5)
+    except subprocess.TimeoutExpired:
+        code = "still running"
+    check("--quit stops the board", r.returncode == 0 and code == 0, (r, code))
+    cmd = [sys.executable, str(APP / "server.py"), str(port)]
+    r = subprocess.run([*cmd, "--background"], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+    try:
+        up = "version" in Api(port).call("/api/settings")
+    except OSError:
+        up = False
+    again = subprocess.run([*cmd, "--background"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30).returncode
+    log = Path(env["APPLICATION_BOARD_CONFIG"]) / "board.log"
+    check("--background starts the board and returns", r.returncode == 0 and up and again == 0 and f":{port}" in log.read_text("utf-8"), (r, up, again))
+    old = Api(port).call("/api/settings")["started"]
+    asked, new = Api(port).call("/api/restart", {}), old
+    for _ in range(80):
+        try:
+            new = Api(port).call("/api/settings")["started"]
+        except OSError:  # restarting right now
+            pass
+        if new != old:
+            break
+        time.sleep(0.1)
+    check("restart starts the board again", asked.get("started") == old and new > old, (asked, old, new))
+    check("--quit stops the board in the background", subprocess.run([*cmd, "--quit"], env=env, capture_output=True, timeout=20).returncode == 0)
 
 
 def run_api(a, data, tmp):
@@ -501,6 +568,38 @@ def run_api(a, data, tmp):
     mcp_tests(data)
     run = a.call("/api/search/run?name=jobsearch_2026-01-02")
     check("job search run parsed", run["jobs"][0]["score"] == 9 and run["jobs"][0]["company"] == "Muster AG", run)
+    jobs = a.call("/api/search/jobs")
+    check("jobs of all runs for the global search", any(j["company"] == "Muster AG" and j["run"] == "jobsearch_2026-01-02" for j in jobs), jobs)
+    check("model list: Claude Code aliases, bad base URL refused", a.call("/api/providers/models", {"type": "claude-code"}).get("models") == ["opus", "sonnet", "haiku"]
+          and a.call("/api/providers/models", {"type": "anthropic", "base_url": "file:///etc"}).get("_status") == 400)
+    check("model list: unreachable provider gives an error, not a failure", a.call("/api/providers/models", {"type": "openai-compatible", "base_url": "http://127.0.0.1:9/v1"}).get("error"))
+    st = a.call("/api/settings")
+    check("existing user keeps Vim and the advanced options", st["vim"] and st["advanced"], (st["vim"], st["advanced"]))
+    new = subprocess.run([sys.executable, "-c", "import server; s = server.load_settings(); print(s['vim'], s['advanced'])"], cwd=APP, capture_output=True, text=True,
+                         env={**os.environ, "APPLICATION_BOARD_CONFIG": tempfile.mkdtemp(dir=tmp)})
+    check("new user starts without Vim and advanced options", new.stdout.split() == ["False", "False"], new)
+    check("folder outside the applications is not opened", a.call("/api/folder", {"path": "../x/letter_x.md"}).get("_status") == 400)
+    if os.name != "nt":
+        penguin = tmp / "bin" / "penguin-mail"
+        shutil.copy(tmp / "bin" / "thunderbird", penguin)
+        only_penguin = a.call("/api/settings")["mailapp"]
+        prof = tmp / "home" / ("Library/Thunderbird" if sys.platform == "darwin" else ".thunderbird")
+        (prof / "p").mkdir(parents=True)
+        (prof / "profiles.ini").write_text("[Profile0]\nPath=p\nIsRelative=1\nDefault=1\n")
+        both = a.call("/api/settings")["mailapp"]
+        shutil.rmtree(prof)
+        penguin.unlink()
+        check("automatic mail app: Thunderbird once it is set up, else Penguin Mail", (only_penguin, both) == ("Penguin Mail", "Thunderbird"), (only_penguin, both))
+        a.call("/api/folder", {"path": en})
+        for _ in range(40):
+            if (tmp / "opened.txt").is_file() and (tmp / "opened.txt").read_text():
+                break
+            time.sleep(0.1)
+        check("company folder opened", (tmp / "opened.txt").is_file() and Path((tmp / "opened.txt").read_text()) == (data / en).parent.resolve())
+    check("mail app chosen, unknown one refused", a.call("/api/settings", {"mail_app": "thunderbird"})["mail_app"] == "thunderbird"
+          and a.call("/api/settings", {"mail_app": "nonsense"}).get("_status") == 400)
+    if os.name != "nt":
+        evolution_test(a, tmp)
     gone = a.base + "/no-such-posting"  # the board itself answers 404: a posting that is gone
     (data / "applications" / "_jobsearch" / "jobsearch_2026-01-03.md").write_text(f"# Stellensuche\n\n## A, passt direkt\n\n### Dev bei Weg AG, Ort\n- **Link:** {gone}\n- **Wertung:** 9/10\n", "utf-8")
     a.call("/api/search/check", {"name": "jobsearch_2026-01-03"})
@@ -598,6 +697,19 @@ def source_tests(a):
         time.sleep(0.2)
     log = "\n".join(st.get("log", []))
     check("search over an own source", st["state"] == "done" and "Local feed: 2 hits of 3" in log and st["n"]["candidates"] == 1 and st["n"]["rejected"] >= 1, st)
+    # wage range: the stated pay (mock: 60000 to 70000) is on the card; outside the range the known job is sorted out without a new rating
+    runs = lambda: a.call("/api/search/run?name=" + urllib.parse.quote(a.call("/api/search/runs")[0]["name"]))
+    check("pay on the card", [j.get("pay") for j in runs()["jobs"]] == ["CHF 60'000 – 70'000"], runs()["jobs"])
+    saved = a.call("/api/search/config", {"wage": True, "wage_min": "80000", "wage_max": 0})
+    check("wage range saved", (saved["wage"], saved["wage_min"], saved["wage_max"]) == (True, 80000, 250000), saved)
+    a.call("/api/search/start", {"mode": "builtin"})
+    for _ in range(100):
+        st = a.call("/api/search/status")
+        if st["state"] != "running":
+            break
+        time.sleep(0.2)
+    check("pay outside the wage range is sorted out", st["state"] == "done" and not runs()["jobs"] and any("60'000" in x for x in st["log"]) and st["n"].get("reused") == 1, st)
+    a.call("/api/search/config", {"wage": False})
     # without AI for the rating the jobs still become cards, marked "?"
     tasks = a.call("/api/settings")["tasks"]
     a.call("/api/settings", {"tasks": {"rate": ""}})

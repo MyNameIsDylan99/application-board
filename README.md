@@ -14,15 +14,15 @@ Everything stays on your computer: the server only listens on `127.0.0.1`, and y
 
 ## Features
 
-- **Applications:** list or board (Open, Final, Sent, Archive). A new application from a link or a pasted posting, drafted by the AI. Vim editor with live Markdown, versions with diff, spell check and a rule check from your profile.
+- **Applications:** list or board (Open, Final, Sent, Archive). A new application from a link or a pasted posting, drafted by the AI. Editor with live Markdown and optional Vim mode, versions with diff, spell check and a rule check from your profile.
 - **AI feedback:** write feedback, apply it with one click, see the diff, undo. A fact check lists numbers and names found neither in your profile nor in the posting. The AI condenses lasting learnings into memory.
-- **Finalize:** puts the letter into your Word template, adds the CV, writes docx and PDF and checks the result (one page, date, recipient).
+- **Create PDF:** puts the letter into your Word template, adds the CV, writes docx and PDF and checks the result (one page, date, recipient).
 - **Job search:** jobs.ch, jobup.ch, job-room.ch, SwissDevJobs, LinkedIn, Arbeitnow, remote and games boards, [jobs.express](https://jobs.express) for jobs only on careers pages, watched companies and [your own sources](docs/job-sources.md). The AI grades every job A/B/C; one click drafts an application. Optionally runs once a day.
-- **Pipeline:** what to do next, applications by phase, a dossier per application with Thunderbird mails, appointments (.ics and calendar subscription), AI interview preparation, follow-up mails and statistics.
+- **Progress:** what to do next, applications by phase, a dossier per application with the mails of your mail program (Thunderbird, Outlook, Apple Mail, Evolution, Penguin Mail), appointments (.ics and calendar subscription), AI interview preparation, follow-up mails and statistics.
 - **Profile and templates:** your details, documents (CVs, certificates, LinkedIn export) and profile texts, with AI suggestions from your documents. Generate Word templates for cover letter and CV, or upload your own.
 - **Onboarding:** "First steps" lead from choosing an AI provider to the first job search; the next thing to click pulses. Optionally an AI guide sets up the rest with you in a chat, and nothing changes until you apply its proposals.
 - **AI providers:** Claude Code, the Anthropic API, anything OpenAI-compatible (OpenAI, OpenRouter, Mistral, Groq, Ollama, LM Studio …), Gemini or any command, chosen per task. Token usage per month and task.
-- **Keyboard:** command palette (`Ctrl+K`), every key rebindable by pressing it or in Vim notation, a leader key with a which-key popup like LazyVim. 25 themes and your own fonts.
+- **Keyboard:** global search and commands (`Ctrl+K`: applications, jobs of every run, every setting), every key rebindable by pressing it or in Vim notation, a leader key with a which-key popup like LazyVim. New users start without Vim and with the technical options hidden (Settings → General → Show advanced options). 25 themes and your own fonts.
 - **MCP:** Claude Desktop, Claude Code or another MCP client can read your applications and profile and save new drafts.
 
 All features in detail: [docs/features.md](docs/features.md).
@@ -35,14 +35,26 @@ Every part that needs an AI has a way without it. Skip the first step of "First 
 |---|---|
 | New application | "Create without AI": the usual structure with the posting quoted and a letter frame from your profile (sender, date, subject, salutation, closing) to write yourself |
 | Job search | All matching jobs as cards marked `?` instead of A/B/C, with filters, "Still open?" and hiding as usual |
-| Finalize | Word and PDF with the fixed checks (one page, date, recipient, paragraphs) |
-| Profile, pipeline, templates | Work fully: you write profile texts yourself, mails, appointments and statistics need no AI |
+| Create PDF | Word and PDF with the fixed checks (one page, date, recipient, paragraphs) |
+| Profile, progress, templates | Work fully: you write profile texts yourself, mails, appointments and statistics need no AI |
 
 Not available without AI: applying feedback to a letter, AI suggestions for profile, style and CV, the AI guide, interview preparation, drafted mails and learnings. You can add a provider any time; the tasks set to "no AI" stay so until you change them.
 
 ## Start
 
-Download the newest release and unzip it, or clone the repository. Then:
+Download the file for your system from the [newest release](https://github.com/MyNameIsDylan99/application-board/releases/latest):
+
+| System | File | First start |
+|---|---|---|
+| Windows | `…-Windows-Setup.exe` | Run it. If Windows warns about an unknown publisher: "More info", then "Run anyway" |
+| Mac | `…-macOS-Apple-Silicon.dmg` (M1 and newer) or `…-macOS-Intel.dmg` | Drag the app into Applications and open it. macOS blocks it once: System Settings → Privacy & Security → "Open Anyway" |
+| Linux | `…-Linux-x86_64.AppImage` | Allow it to run (file properties, or `chmod +x`), then double-click |
+
+The board opens in your browser and keeps running in the background; Settings → General → Quit the board stops it. For the PDFs you also need the free [LibreOffice](https://www.libreoffice.org/download/); the board tells you when it is missing. The warnings appear because the installers are not signed with a paid certificate.
+
+### With your own Python
+
+Unzip the `.zip` of the release or clone the repository. Then:
 
 ```sh
 cd application-board
@@ -53,7 +65,7 @@ The board runs at <http://127.0.0.1:8765>. For a shortcut in the app menu (Windo
 
 On the first start a welcome screen creates a data folder or opens an existing one; then "First steps" in the Profile tab guide you through the setup.
 
-**Requirements:** Python 3 (standard library only), a current browser, LibreOffice and Poppler for finalizing. Optional: [Claude Code](https://claude.com/claude-code) or an API key of another provider, Thunderbird for mails. Developed on Linux; macOS and Windows are untested. Programs outside the `PATH`: set `APPLICATION_BOARD_SOFFICE`, `APPLICATION_BOARD_PDFTOTEXT`, `APPLICATION_BOARD_PDFINFO`.
+**Requirements:** a current browser and LibreOffice for the PDFs; without an installer also Python 3 (standard library only) and Poppler. Optional: [Claude Code](https://claude.com/claude-code) or an API key of another provider, a mail program (Thunderbird, classic Outlook, Apple Mail, Evolution or Penguin Mail) for mails. Developed on Linux; the macOS and Windows versions have had little real use so far. Programs outside the `PATH`: set `APPLICATION_BOARD_SOFFICE`, `APPLICATION_BOARD_PDFTOTEXT`, `APPLICATION_BOARD_PDFINFO`.
 
 Settings and API keys (`secrets.json`, mode 0600) live in `~/.config/application-board` (macOS: `~/Library/Application Support/application-board`, Windows: `%APPDATA%\application-board`), or in `APPLICATION_BOARD_CONFIG`. Keys never reach the browser.
 
@@ -94,7 +106,7 @@ For Claude Desktop: `{"mcpServers": {"application-board": {"command": "python3",
 - [CONTRIBUTING.md](CONTRIBUTING.md): tests, code structure, screenshots
 - [CHANGELOG.md](CHANGELOG.md)
 
-**Limits:** the job sources are public interfaces that can change at any time; LinkedIn is read through its public guest pages, which is not an official interface (you can switch it off). The mail search sees the last 12 months of each Thunderbird folder. More in [docs/limits.md](docs/limits.md).
+**Limits:** the job sources are public interfaces that can change at any time; LinkedIn is read through its public guest pages, which is not an official interface (you can switch it off). The mail search sees the last 12 months of each Thunderbird folder, and what the other mail programs keep on disk. More in [docs/limits.md](docs/limits.md).
 
 ## Support
 

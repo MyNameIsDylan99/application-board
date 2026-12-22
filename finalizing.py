@@ -193,7 +193,7 @@ def template(root, prof, kind, lang, exclude_dir):
 
 
 def _pdf_text(pdf):
-    return subprocess.run([storage.tool("pdftotext"), "-layout", str(pdf), "-"], capture_output=True, text=True, encoding="utf-8", errors="replace", check=True).stdout
+    return subprocess.run([storage.tool("pdftotext"), "-enc", "UTF-8", "-layout", str(pdf), "-"], capture_output=True, text=True, encoding="utf-8", errors="replace", check=True).stdout
 
 
 def _pages(pdf):

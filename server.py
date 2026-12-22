@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Local board for open cover letters.
 
-Start:  python3 server.py [port] [--open]   (then http://127.0.0.1:8765; --open opens the browser)
+Start:  python3 server.py [port] [--open] [--background]   (then http://127.0.0.1:8765; --open opens the browser,
+        --background runs it without a terminal, messages go to board.log in the config folder)
+Stop:   Ctrl+C, "Quit the board" in the settings, or python3 server.py [port] --quit
         Data folder: the one stored in the settings, otherwise APPLICATION_BOARD_ROOT, otherwise the current directory.
         It must contain a subfolder applications/ (or Bewerbungen/ in the German layout of the first versions, see layout.py).
 
@@ -11,6 +13,7 @@ New letters that git does not know yet or that changed land in the column "open"
 settings.json in the config folder (see storage.config_dir), keys in secrets.json next to it.
 """
 import base64
+import functools
 import hashlib
 import html
 import io
@@ -45,10 +48,12 @@ import learnings
 import pipeline
 import storage
 import templates
+import mailapps
+import penguinmail
 import thunderbird
 import userprofile
 
-VERSION = "0.8.1"
+VERSION = "0.8.2"
 PORT = 8765  # set from the command line; needed for the sign-in address of jobs.express
 DIR = Path(__file__).resolve().parent
 SETTINGS = storage.config_file("settings.json")
@@ -65,9 +70,16 @@ OLD_TASKS = {"bewerten": "rate", "entwurf": "draft", "pruefen": "check", "vorber
 OPTIONAL_TASKS = {"check", "facts", "rate", "draft"}  # "" means: no AI for this task (rate: jobs stay unrated, draft: letter frame only)
 TABS = ("letters", "jobs")
 DEFAULT_PROVIDER = {"id": "claude-code", "name": "Claude Code", "type": "claude-code", "model": "", "base_url": "", "cmd": "", "key_ref": "", "temperature": None, "max_tokens": None}
-DEFAULTS = {"root": str(DEFAULT_ROOT), "theme": "system", "accent": "", "lang": "de", "vim": True, "spellcheck": True, "layout": None, "update_check": False,
+DEFAULTS = {"root": str(DEFAULT_ROOT), "theme": "system", "accent": "", "lang": "de", "vim": False, "advanced": False, "spellcheck": True, "layout": None, "update_check": False,
             "providers": [dict(DEFAULT_PROVIDER)], "tasks": {t: "claude-code" for t in TASKS}, "tab": "letters",
-            "keys": {}, "leader": "<Space>", "font_ui": "", "font_mono": "", "font_system": False, "animations": True}
+            "keys": {}, "leader": "<Space>", "font_ui": "", "font_mono": "", "font_system": False, "animations": True,
+            "mail_app": "auto"}
+MAIL_APPS = {"thunderbird": ("Thunderbird", thunderbird), "penguin": ("Penguin Mail", penguinmail), "outlook": ("Outlook", mailapps.OUTLOOK),
+             "evolution": ("Evolution", mailapps.EVOLUTION), "apple": ("Apple Mail", mailapps.APPLE),
+             "gmail": ("Gmail", mailapps.GMAIL), "outlook_com": ("Outlook.com", mailapps.OUTLOOK_COM),
+             "outlook_365": ("Outlook 365 (Web)", mailapps.OUTLOOK_365), "yahoo": ("Yahoo Mail", mailapps.YAHOO)}  # setting -> name, module
+LOCAL_MAIL = ("thunderbird", "penguin", "outlook", "evolution", "apple")  # programs whose mails can be read, in the order of "auto" (Apple Mail is on every Mac)
+STARTED = time.time()  # changes with every restart
 LOCK = threading.Lock()  # the state file and settings.json are written by the handler and by AI jobs
 JOBS = {}  # "kind:key" -> {"state": "running"|"done"|"error"|"cancelled", "text", ...result, "thread": id}
 SAVE_BACKUP_EVERY = timedelta(minutes=10)  # manual saves keep a version at most this often
@@ -213,6 +225,8 @@ def load_settings():
         saved = json.loads(SETTINGS.read_text("utf-8"))
     except (FileNotFoundError, json.JSONDecodeError):
         saved = {}
+    if "root" in saved:  # set up before the simple mode existed: keeps Vim and the advanced options unless turned off
+        saved = {"vim": True, "advanced": True, **saved}
     s = {**DEFAULTS, **{k: v for k, v in saved.items() if k in DEFAULTS}}
     s["providers"] = [dict(DEFAULT_PROVIDER, **p) for p in s["providers"] if isinstance(p, dict) and p.get("id")] or [dict(DEFAULT_PROVIDER)]
     if saved.get("model") and not any(p.get("model") for p in s["providers"] if p["type"] == "claude-code"):
@@ -262,7 +276,7 @@ def update_settings(body):
             v = {**s["tasks"], **v}
         elif k == "providers":
             raise ValueError("change providers through /api/providers")
-        elif k in ("vim", "spellcheck", "update_check", "font_system", "animations"):
+        elif k in ("vim", "advanced", "spellcheck", "update_check", "font_system", "animations"):
             v = bool(v)
         elif k in ("font_ui", "font_mono") and not re.fullmatch(r"[\w \-.]{0,80}", v or ""):
             raise ValueError("font names may contain letters, digits, spaces, - and . only")
@@ -274,6 +288,8 @@ def update_settings(body):
                 isinstance(a, str) and len(a) <= 60 and isinstance(ks, list) and len(ks) <= 12 and all(isinstance(x, str) and len(x) <= 40 for x in ks)
                 for a, ks in v.items())):
             raise ValueError("keys must map action ids to lists of keys")
+        elif k == "mail_app" and v != "auto" and v not in MAIL_APPS:
+            raise ValueError("unknown mail app")
         elif k == "leader" and v not in ("<Space>", "\\", ",", ";"):
             raise ValueError("unknown leader key")
         s[k] = v
@@ -349,8 +365,10 @@ def delete_provider(pid):
 
 def public_settings(s=None):
     s = s or load_settings()
-    return {**s, "providers": [ai.public(p) for p in s["providers"]], "version": VERSION, "config_dir": str(storage.config_dir()),
-            "tools": {t: bool(storage.tool(t)) for t in ("soffice", "pdftotext")}, "thunderbird": bool(thunderbird.program()),
+    mail, mail_name = composer(s)
+    return {**s, "providers": [ai.public(p) for p in s["providers"]], "version": VERSION, "started": STARTED, "config_dir": str(storage.config_dir()),
+            "tools": {t: bool(storage.tool(t)) for t in ("soffice", "pdftotext")}, "mailopen": bool(mail.program()),
+            "mailapp": mail_name, "mailattach": mail.ATTACHES, "mailapps": [[k, v[0], mail_found(k)] for k, v in MAIL_APPS.items()], "claude_code": bool(storage.tool("claude")),
             "rulecheck": userprofile.load(ROOT)["rule_check"] if ROOT else userprofile.DEFAULT["rule_check"]}
 
 
@@ -370,7 +388,7 @@ def list_dirs(path):
 
 # ---------- First setup ----------
 # Without a valid data folder the server still starts; the page then shows the welcome screen.
-OPEN_WITHOUT_FOLDER = {"/api/setup", "/api/settings", "/api/dirs", "/api/providers"}
+OPEN_WITHOUT_FOLDER = {"/api/quit", "/api/restart", "/api/setup", "/api/settings", "/api/dirs", "/api/providers"}
 
 
 def setup_home():
@@ -580,12 +598,54 @@ def log_title(p):
     return p.parent.name + (f", {t}" if t else "")
 
 
-def thunderbird_mails():
-    """The Thunderbird index, [] without a profile, None while it is still being built the first time."""
-    if not thunderbird.ready():
+def composer(s=None):
+    """(module, name) that opens a mail: the chosen one; automatic: the first that is set up, Thunderbird first."""
+    app = (s or load_settings())["mail_app"]
+    if app == "auto":
+        app = next((k for k in LOCAL_MAIL if mail_found(k)), "thunderbird")
+    return MAIL_APPS[app][::-1]
+
+
+def mail_found(k):
+    app = MAIL_APPS[k][1]
+    if app is thunderbird:
+        return bool(app.program() and app.profile())
+    return bool(app.program()) if app is penguinmail or k not in LOCAL_MAIL else app.present()
+
+
+def mail_readers():
+    """Where mails are read: the chosen program; automatic or a mail site (not readable): every program on this computer."""
+    app = load_settings()["mail_app"]
+    return [MAIL_APPS[k][1] for k in ([app] if app in LOCAL_MAIL else LOCAL_MAIL)]
+
+
+def all_mails(wait=True):
+    """Mails of the mail programs together, newest first. FileNotFoundError without any (with a reason when one is
+    there but not readable); None while an index is still being built the first time (only when not wait)."""
+    clients = mail_readers()
+    if not wait and not all([c.ready() for c in clients if c is not penguinmail]):  # a list: start them all
         return None
+    found, out, why = False, [], None
+    for client in clients:
+        try:
+            out += client.index()
+            found = True
+        except mailapps.NotReadable as e:
+            why = e
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError, subprocess.SubprocessError) as e:  # one broken program must not hide the mails of the others
+            print(f"Mails not read: {e}", file=sys.stderr)
+            why = why or FileNotFoundError(str(e))
+    if not found:
+        raise why or FileNotFoundError("No mail program found")
+    return thunderbird.merge(out)
+
+
+def thunderbird_mails():
+    """All mails, [] without a mail program, None while the index is still being built the first time."""
     try:
-        return thunderbird.index()
+        return all_mails(wait=False)
     except FileNotFoundError:
         return []
 
@@ -862,6 +922,18 @@ def get_search_run(q, _):
     return {**r, "md": text, "name": name, "hidden": jobsearch.load_config(ROOT)["hidden"]}
 
 
+def get_search_jobs(q, _):
+    """Every job of every run, compact, for the global search: each posting once, from its newest run."""
+    out, seen = [], set()
+    for r in jobsearch.runs(ROOT):
+        for j in jobsearch.parse_run((ROOT / r["rel"]).read_text("utf-8"))["jobs"]:
+            key = jobsearch.job_history.normalize(j.get("link") or "") or (j.get("company"), j.get("title"))
+            if key not in seen:
+                seen.add(key)
+                out.append({"run": r["name"], "date": r["date"], **{k: j.get(k) or "" for k in ("company", "title", "place", "link", "note")}})
+    return out
+
+
 def run_file(name):
     """Relative path of a result file of the job search by its name (jobsearch_<date>), only in the job search folder."""
     d = LAY.search
@@ -931,10 +1003,10 @@ def get_log(q, _):
 
 def get_thunderbird(q, _):
     try:
-        hits, total = thunderbird.search(q1(q, "q", "")[:200])
+        hits, total = thunderbird.search(q1(q, "q", "")[:200], mails=all_mails())
         return {"hits": hits, "total": total}
     except FileNotFoundError as e:
-        return {"hits": [], "missing": str(e)}
+        return {"hits": [], "missing": getattr(e, "reason", str(e))}
 
 
 def get_versions(q, _):
@@ -1011,7 +1083,12 @@ def get_update(q, _):
             UPDATE["value"] = {"error": str(e)[:200]}
         UPDATE["ts"] = time.time()
     v = UPDATE["value"] or {}
-    return {"enabled": True, "current": VERSION, **v, "newer": bool(v.get("latest")) and vtuple(v["latest"]) > vtuple(VERSION)}
+    return {"enabled": True, "current": VERSION, **v, "manual": packaged(), "newer": bool(v.get("latest")) and vtuple(v["latest"]) > vtuple(VERSION)}
+
+
+def packaged():
+    """macOS app or AppImage (packaging/build.py): read-only, so a new version is downloaded by hand."""
+    return (DIR / "PACKAGE").is_file()
 
 
 def github_get(url, timeout=60):
@@ -1060,11 +1137,72 @@ def install_update(dest=DIR):
 
 def restart():
     """Starts the (new) server.py in this process; the listening socket is not inherited, so the port is free again."""
-    os.execv(sys.executable, [sys.executable, str(DIR / "server.py"), *[a for a in sys.argv[1:] if a != "--open"]])
+    cmd = [sys.executable, "-u", str(DIR / "server.py"), *[a for a in sys.argv[1:] if a != "--open"]]
+    if sys.platform == "win32":  # execv there does not quote paths with spaces and starts a second process anyway
+        SERVER.shutdown()
+        SERVER.server_close()
+        subprocess.Popen(cmd)
+    else:
+        os.execv(sys.executable, cmd)
+
+
+def working():
+    return any(j.get("state") == "running" for j in JOBS.values()) or jobsearch.RUN["state"] == "running"
+
+
+def post_quit(q, body):
+    if working() and not body.get("force"):
+        raise FileExistsError("An AI task or the job search is still running: quit when it is done")
+
+    def stop():
+        with LOCK:  # no write of the board runs
+            os._exit(0)
+    threading.Timer(0.3, stop).start()  # after the answer went out
+    return {"ok": True}
+
+
+def post_restart(q, body):
+    """Restart button for developing. The changed code is imported in a test process first: a typo must not leave the board dead."""
+    if working():
+        raise FileExistsError("An AI task or the job search is still running: restart when it is done")
+    r = subprocess.run([sys.executable, "-c", "import server"], cwd=DIR, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+    if r.returncode:
+        raise ValueError("Not restarted, the code has an error: " + " ".join(r.stderr.strip().splitlines()[-1:]))
+
+    def run():
+        with LOCK:  # no write of the board runs
+            restart()
+    threading.Timer(0.3, run).start()  # after the answer went out
+    return {"ok": True, "started": STARTED}
+
+
+def replace_old_version(port):
+    """A newly downloaded app is started while the old version still runs: stops the old one, unless it is working."""
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/settings", timeout=5) as r:
+            running = json.load(r)["version"]
+        if vtuple(running) < vtuple(VERSION):
+            quit_running(port, force=False)
+    except (OSError, ValueError, KeyError, TypeError):
+        pass  # nothing runs there, or something else
+
+
+def quit_running(port, force=True):
+    """--quit, also used by the Windows installer: stops the board on this port and waits until it is gone."""
+    req = urllib.request.Request(f"http://127.0.0.1:{port}/api/quit", json.dumps({"force": force}).encode(), {"X-Bewerben": "1", "Content-Type": "application/json"})
+    try:
+        urllib.request.urlopen(req, timeout=5).close()
+        for _ in range(50):
+            socket.create_connection(("127.0.0.1", port), timeout=0.5).close()
+            time.sleep(0.1)
+    except OSError:
+        pass  # not running (any more)
 
 
 def post_update_install(q, body):
-    if any(j.get("state") == "running" for j in JOBS.values()) or jobsearch.RUN["state"] == "running":
+    if packaged():
+        raise ValueError("Download the new version from the release page")
+    if working():
         raise FileExistsError("An AI task or the job search is still running: update when it is done")
     with LOCK:  # no write of the board runs during the update
         install_update()
@@ -1088,6 +1226,7 @@ GET = {
     "/api/providers": lambda q, b: public_settings()["providers"],
     "/api/search/runs": lambda q, b: jobsearch.runs(ROOT),
     "/api/search/run": get_search_run,
+    "/api/search/jobs": get_search_jobs,
     "/api/search/config": lambda q, b: jobsearch.load_config(ROOT),
     "/api/search/sources": lambda q, b: [{**s, "connected": jobsexpress.connected()} if s.get("login") else s for s in jobsearch.sources.BUILTIN],
     "/api/search/status": get_search_status,
@@ -1122,6 +1261,25 @@ def post_settings(q, body):
 def post_providers(q, body):
     with LOCK:
         return public_settings(delete_provider(body["delete"]) if "delete" in body else save_provider(body))
+
+
+def post_provider_models(q, body):
+    """Models of a saved provider (id), or of the form as typed: type, base_url and a key not saved yet."""
+    saved = next((x for x in load_settings()["providers"] if x["id"] == body.get("id")), None) or {}
+    p = {**saved, **{k: str(body[k]).strip() for k in ("type", "base_url") if body.get(k) is not None}}
+    if p.get("type") not in ai.TYPES:
+        raise ValueError("unknown provider type")
+    if p.get("base_url") and not re.match(r"https?://", p["base_url"]):
+        raise ValueError("base URL must start with http:// or https://")
+    key = str(body.get("key") or "").strip()
+    if key.startswith("env:"):
+        p["key_ref"] = key
+    elif key:
+        p["_key"] = key
+    try:
+        return {"models": ai.models(p, fresh=bool(body.get("fresh")))}
+    except (ai.AIError, KeyError, TypeError, ValueError) as e:
+        return {"models": [], "error": str(e)}
 
 
 def post_provider_test(q, body):
@@ -1240,7 +1398,11 @@ def post_learnings_write(q, body):
 
 
 def post_eml(q, body):
-    raw = thunderbird.raw(body["token"]) if "token" in body else str(body["raw"])[:2_000_000]  # token: mail from the Thunderbird search
+    if "token" in body:  # a mail from the search
+        token = str(body["token"])
+        raw = next((c for c in (penguinmail, mailapps.OUTLOOK, mailapps.EVOLUTION, mailapps.APPLE) if token.startswith(c.PREFIX)), thunderbird).raw(token)
+    else:
+        raw = str(body["raw"])[:2_000_000]
     ev = pipeline.eml(raw, userprofile.load(ROOT))
     return {**ev, "phase": pipeline.suggest_phase(ev["title"] + "\n" + ev["text"]) if ev["type"] == "Mail rein" else ""}
 
@@ -1282,7 +1444,7 @@ def post_appmail(q, body):
 
 
 def post_compose(q, body):
-    """Opens the mail in Thunderbird. Attachments only from the finalized files of this letter, never paths from the browser."""
+    """Opens the mail in the mail program, with the PDFs when it takes attachments (ATTACHES). Attachments only from the finalized files of this letter, never paths from the browser."""
     rel = body["path"]
     resolve(rel)
     to = str(body.get("to", "")).strip()
@@ -1290,8 +1452,26 @@ def post_compose(q, body):
         raise ValueError("Invalid recipient")
     files = (load_state().get(rel) or {}).get("files") or {}
     attach = [ROOT / files[k] for k in ("cl_pdf", "cv_pdf") if body.get("attach") and files.get(k) and (ROOT / files[k]).is_file()]
-    thunderbird.compose(to, str(body.get("subject", ""))[:500], str(body.get("body", ""))[:20000], [output_file(a.relative_to(ROOT).as_posix()) for a in attach])
+    subject, text = str(body.get("subject", ""))[:500], str(body.get("body", ""))[:20000]
+    mail, name = composer()
+    if not mail.program():
+        raise FileNotFoundError(f"{name} not found")
+    if not mail.ATTACHES:
+        mail.compose(to, subject, text)
+        return {"ok": True, "attached": [], "unattached": [a.name for a in attach]}
+    mail.compose(to, subject, text, [output_file(a.relative_to(ROOT).as_posix()) for a in attach])
     return {"ok": True, "attached": [a.name for a in attach]}
+
+
+def post_folder(q, body):
+    """Shows the company folder of a letter in the file manager, to attach the PDFs by hand."""
+    folder = str(resolve(body["path"]).parent)
+    if os.name == "nt":
+        os.startfile(folder)
+    else:
+        subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", folder], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    return {"ok": True}
 
 
 def post_prepare(q, body):
@@ -1354,6 +1534,7 @@ POST = {
     "/api/settings": post_settings,
     "/api/providers": post_providers,
     "/api/providers/test": post_provider_test,
+    "/api/providers/models": post_provider_models,
     "/api/search/config": post_search_config,
     "/api/search/start": post_search_start,
     "/api/search/stop": lambda q, b: (jobsearch.stop(), {"state": jobsearch.RUN["state"]})[1],
@@ -1382,7 +1563,10 @@ POST = {
     "/api/followup": post_followup,
     "/api/appmail": post_appmail,
     "/api/compose": post_compose,
+    "/api/folder": post_folder,
     "/api/update/install": post_update_install,
+    "/api/quit": post_quit,
+    "/api/restart": post_restart,
     "/api/finalize": post_finalize,
     "/api/apply": post_apply,
     "/api/cancel": lambda q, b: cancel_job(str(b["kind"]), str(b.get("key", ""))),
@@ -1523,13 +1707,46 @@ def daily_search(every=300):
             traceback.print_exc()
 
 
+def start_background(port, open_browser):
+    """--background: starts the board as its own process without a terminal and returns as soon as it answers."""
+    log = storage.config_file("board.log")
+    log.parent.mkdir(parents=True, exist_ok=True)
+    cmd = [str(DIR / "server.py"), str(port), *(["--open"] if open_browser else [])]
+    if sys.platform == "win32":  # pythonw has no console, main() then opens the log itself
+        windowless = Path(sys.executable).with_name("pythonw.exe")
+        p = subprocess.Popen([str(windowless if windowless.is_file() else sys.executable), *cmd], creationflags=subprocess.DETACHED_PROCESS)
+    else:
+        with open(log, "a", encoding="utf-8") as out:
+            p = subprocess.Popen([sys.executable, "-u", *cmd], stdin=subprocess.DEVNULL, stdout=out, stderr=out, start_new_session=True)
+    for _ in range(100):
+        if p.poll() is not None:  # 0: a board was already running, it only opened the browser
+            break
+        try:
+            socket.create_connection(("127.0.0.1", port), timeout=0.5).close()
+            break
+        except OSError:
+            time.sleep(0.1)
+    if p.poll():
+        sys.exit(f"The board did not start, see {log}")
+    print(f"Application Board runs in the background: http://127.0.0.1:{port}  Messages: {log}  (quit: python3 server.py {port} --quit)")
+
+
 def main(argv=None):
     args = list(sys.argv[1:] if argv is None else argv)
-    open_browser = "--open" in args
-    args = [a for a in args if a != "--open"]
+    open_browser, quit_only = "--open" in args, "--quit" in args
+    background = "--background" in args
+    args = [a for a in args if a not in ("--open", "--quit", "--background")]
+    if sys.stdout is None:  # Windows shortcut (pythonw, no terminal): messages go to a file, helper programs open no window
+        sys.stdout = sys.stderr = open(storage.config_file("board.log"), "a", encoding="utf-8", buffering=1)
+        subprocess.Popen.__init__ = functools.partialmethod(subprocess.Popen.__init__, creationflags=subprocess.CREATE_NO_WINDOW)
     if args and args[0] in ("-h", "--help"):
         print(__doc__)
         return
+    port = int(args[0]) if args else 8765
+    if quit_only:
+        return quit_running(port)
+    if background:
+        return start_background(port, open_browser)
     try:
         set_root(load_settings()["root"])
     except ValueError as e:
@@ -1538,8 +1755,9 @@ def main(argv=None):
             set_root(DEFAULT_ROOT)
         except ValueError:
             print("No data folder yet: the setup starts in the browser.")
-    port = int(args[0]) if args else 8765
     url = f"http://127.0.0.1:{port}"
+    if packaged():
+        replace_old_version(port)
     try:  # already running (a second click on the shortcut): only open the browser
         socket.create_connection(("127.0.0.1", port), timeout=0.5).close()
         print(f"Port {port} is already in use, probably by a running board: {url}")
@@ -1548,12 +1766,14 @@ def main(argv=None):
         return
     except OSError:
         pass
-    global PORT
+    global PORT, SERVER
     PORT = port
     thunderbird.CACHE = storage.config_file("mailindex.json.gz")  # the mail index survives a restart
-    thunderbird.warm_up()  # mail index in the background so the first search in the pipeline does not wait
+    for c in mail_readers():  # mail index in the background so the first search in the pipeline does not wait
+        if c is not penguinmail:
+            c.ready()
     threading.Thread(target=daily_search, daemon=True).start()
-    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    SERVER = server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     print(f"Application Board {VERSION}: {url}  Folder: {ROOT or '(none yet)'}  Settings: {storage.config_dir()}  (Ctrl+C quits)")
     if open_browser:
         threading.Timer(0.5, webbrowser.open, (url,)).start()

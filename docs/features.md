@@ -6,7 +6,7 @@
   - New application from a link or a pasted posting (`n`): the AI writes the draft, in the tone you pick (formal, warm, concise)
   - Earlier versions of every letter with diff and restore (`v`)
   - Spell check in the language of the letter, and a rule check (word range, forbidden characters) from your profile
-  - Editor with Vim mode and live Markdown, preview, freely arranged panels
+  - Editor with live Markdown and optional Vim mode (off for new users), preview, freely arranged panels
   - Write feedback for the AI and apply it with one click, with diff and undo
   - Fact check after every AI round: numbers and names (years, percentages, C#, AWS …) found neither in the profile nor in the posting are listed to check; optionally an AI also reads the new sentences against profile and posting
   - The requirements of the posting from the mapping as chips above the feedback (gaps marked), one click turns one into feedback
@@ -14,7 +14,7 @@
   - Every feedback round is logged.
   - With Claude Code each letter runs in a continued conversation. Other providers get the earlier rounds in the prompt.
   - At the push of a button the AI condenses lasting learnings, which you edit and save as memory.
-- **Finalize:**
+- **Create PDF:**
   - Puts the letter into your own Word template and adds the CV, both as docx and PDF.
   - Then runs fixed checks (one page, date, recipient, all paragraphs) and optionally a final AI check.
   - You can accept hints directly.
@@ -23,18 +23,18 @@
   - jobs.express: jobs that Swiss employers post only on their own careers pages and on no job board; connect a free jobs.express account once (search settings, sources), optionally limited to cantons
   - Your own sources: the address of an RSS or Atom feed, a JSON interface or a careers page (see [job-sources.md](job-sources.md))
   - Watched companies through their public job feeds: Personio, Greenhouse, Lever, SmartRecruiters, Ashby, Recruitee, Workable, Teamtailor; the address of the careers page is enough
-  - Search settings: fields with their search terms, places and radius, pages per search term, allowed regions for remote jobs, words that exclude a job
+  - Search settings: fields with their search terms, places and radius, pages per search term, allowed regions for remote jobs, an optional wage range (only sorts out jobs that state their pay), words that exclude a job
   - Optionally once a day by itself while the board runs
   - The AI rates each job with a grade (A/B/C) and a score from 1 to 10, with the jobs you applied to and the ones you marked as not interesting as examples.
   - Results appear as cards. "Draft application" writes a first application from a posting. "Write it yourself" creates it without AI, with the posting and a letter frame, and opens it in the editor.
   - The same job on several portals is one card. "Still open?" checks whether the postings of a run, or of one application, are still online.
-- **Pipeline:**
+- **Progress:**
   - "Next": new mails to file, dates of the coming week, applications to follow up, letters that are final but not sent, feedback not applied yet
   - All sent applications by phase
-  - New mails in Thunderbird that probably belong to an application (contact domain or company name), added with one click; a reply suggests the next phase
-  - A dossier per application with mails (straight from the local Thunderbird profile or as .eml), appointments, deadlines, notes and AI interview preparation
-  - An agenda with .ics export, a calendar address to subscribe to, and browser reminders for today's and tomorrow's dates
-  - The mail to send a final application with, and a follow-up mail, drafted by the AI; "Open in Thunderbird" opens it with the PDFs attached
+  - New mails in your mail program (Thunderbird, Outlook, Apple Mail, Evolution, Penguin Mail) that probably belong to an application (contact domain or company name), added with one click; a reply suggests the next phase
+  - A dossier per application with mails (straight from the mail program on your computer, or as .eml), appointments, deadlines, notes and AI interview preparation
+  - An agenda with a month sheet, .ics export, a calendar address to subscribe to, and browser reminders for today's and tomorrow's dates
+  - The mail to send a final application with, and a follow-up mail, drafted by the AI; "Open in …" opens it in Thunderbird, Outlook, Apple Mail or Evolution with the PDFs attached (Penguin Mail, Gmail, Outlook.com, Outlook 365 and Yahoo Mail open it without them; "Show PDFs in folder" opens the folder to attach them by hand)
   - Statistics: reply and interview rates, funnel, results by grade
 - **Templates:**
   - Generate cover letter and CV templates from your details (layout "Modern with photo" or "Classic"), or upload your own Word file.
@@ -42,16 +42,17 @@
   - Every template is checked (does finalizing find all the places it fills?) and shown as a PDF preview.
   - The chosen template is used for finalizing. Without a CV template, only the cover letter is created.
 - **Profile:**
-  - Your details as a form: name, contact, photo, signature, writing rules, file names.
+  - Your details as a form: name, contact, photo and signature (click or drop), writing rules, letter length and forbidden characters for the rule check, file names with a live preview.
   - Upload documents or link existing folders; their text is extracted for the AI. A LinkedIn data export (zip) and JSON Resume files work too.
   - Keep your profile and writing style in the editor, or let the AI suggest them from your documents and earlier letters. You see a diff before you accept.
   - Optional AI guide for the setup (Profile → AI guide): a chat in which the AI asks about you, reads your documents and proposes details, profile texts, search terms and a cover letter template. Each proposal comes with a diff and changes nothing until you apply it.
 - **Without AI:** skip the AI step of the onboarding or choose "no AI" per task: "Create without AI" makes a new application with the posting and a letter frame to write yourself, the job search shows the jobs unrated (`?`), finalizing runs the fixed checks only. See the [README](../README.md#without-ai).
-- **AI providers:** Claude Code (agentic), the Anthropic API, anything OpenAI-compatible (OpenAI, OpenRouter, Mistral, Groq, Ollama, LM Studio …), Gemini, or any command. You choose one per task. Running jobs can be cancelled. Settings → AI providers shows the tokens used per month and task.
+- **AI providers:** "Which AI do you have?" shows a card each for Claude, ChatGPT, Gemini, free on my computer (Ollama) and none, with the steps to connect it; once the test works, the board uses it for all tasks (the AI checks you turned off stay off). Behind it: Claude Code (agentic), the Anthropic API, anything OpenAI-compatible (OpenAI, OpenRouter, Mistral, Groq, Ollama, LM Studio …), Gemini, or any command. You choose one per task; "Add provider" appears with Settings → General → Show advanced options. The model field offers the models the provider lists (fetched with the key you type, before saving), a provider on an older model of the same line shows "Newer model: … Use", and the Anthropic API without a model takes its newest Sonnet. Running jobs can be cancelled. Settings → AI providers shows the tokens used per month and task.
 - **MCP:** Claude Desktop, Claude Code or another MCP client can read your applications and profile and save new drafts (see [mcp.md](mcp.md)).
 - **Other:**
   - German and English interface, 25 themes, and your own interface and editor fonts (any installed font)
-  - Command palette (`Ctrl+K`) and keyboard control everywhere. Every key can be rebound (settings, keyboard), globally or per view, by pressing the keys (Record) or typing them in Vim notation (`gg`, `<C-k>`, `<leader>wm`). A leader key (Space by default) with groups like LazyVim (`<leader>w` windows, `<leader>u` toggles, `<leader>b` application, `<leader>a` AI) and a which-key popup that shows how a started sequence goes on; `?` shows all keys.
+  - Simple by default: Vim mode, key bindings, raw text and AI fine-tuning appear with Settings → General → Show advanced options. The leader key needs that switch too; keys without a modifier need Vim mode.
+  - Command palette and global search (`Ctrl+K`): applications in the list and the pipeline, the jobs of every search run, every setting (settings, search settings, profile; it opens the page and focuses the field) and all actions. Keyboard control everywhere. Every key can be rebound (settings, keyboard), globally or per view, by pressing the keys (Record) or typing them in Vim notation (`gg`, `<C-k>`, `<leader>wm`). A leader key (Space by default) with groups like LazyVim (`<leader>w` windows, `<leader>u` toggles, `<leader>b` application, `<leader>a` AI) and a which-key popup that shows how a started sequence goes on; `?` shows all keys.
   - "First steps" in the Profile tab lead from choosing an AI provider to the first job search; the next element to click pulses (see [setup.md](setup.md))
   - A shortcut in the app menu or on the desktop that starts the board and opens the browser (`python3 install.py`, see [setup.md](setup.md))
   - Your working state is remembered and restored the next time you open the board.

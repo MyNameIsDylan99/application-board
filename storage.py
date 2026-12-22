@@ -56,6 +56,7 @@ def config_file(name):
 TOOL_PLACES = {  # where installers put the tools when they are not on PATH (Windows and macOS)
     "soffice": ["C:/Program Files/LibreOffice/program/soffice.exe", "C:/Program Files (x86)/LibreOffice/program/soffice.exe",
                 "/Applications/LibreOffice.app/Contents/MacOS/soffice"],
+    "claude": [str(Path.home() / ".local/bin" / ("claude.exe" if sys.platform == "win32" else "claude")), "/opt/homebrew/bin/claude", "/usr/local/bin/claude"],  # started from the desktop, PATH is short
     "pdftotext": ["C:/Program Files/poppler/Library/bin/pdftotext.exe", "/opt/homebrew/bin/pdftotext", "/usr/local/bin/pdftotext"],
     "pdfinfo": ["C:/Program Files/poppler/Library/bin/pdfinfo.exe", "/opt/homebrew/bin/pdfinfo", "/usr/local/bin/pdfinfo"],
 }
@@ -66,7 +67,12 @@ def tool(name):
     own = env(name.upper())
     if own:
         return own
+    bundled = APP_DIR / "tools" / (name + (".exe" if sys.platform == "win32" else ""))  # installers bring pdftotext and pdfinfo
+    if bundled.is_file():
+        return str(bundled)
     found = shutil.which(name) or (shutil.which("libreoffice") if name == "soffice" else None)
+    if found and found.lower().endswith((".cmd", ".bat")):  # never run through cmd.exe: a posting in the arguments could inject commands
+        found = None
     return found or next((p for p in TOOL_PLACES.get(name, []) if Path(p).is_file()), None)
 
 

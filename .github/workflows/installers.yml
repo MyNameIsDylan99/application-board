@@ -1,0 +1,26 @@
+name: installers
+# Windows installer, macOS disk images and Linux AppImage. Runs for every release; start it by hand to try a change.
+on:
+  workflow_call:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - run: git config --global core.autocrlf false  # Windows: keep the files as they are
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build and start once
+        run: python packaging/build.py dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer-${{ matrix.os }}
+          path: dist/*
+          if-no-files-found: error

@@ -5,8 +5,8 @@ Linux:   an entry "Application Board" in the app menu (~/.local/share/applicatio
 Windows: a shortcut in the start menu and on the desktop
 macOS:   "Application Board.command" on the desktop
 
-The server runs in a terminal window; closing it quits the board. A second click while the board runs only opens
-the browser. The shortcut points at this folder and at the Python running this script: after moving the folder,
+The server runs in the background without a terminal; "Quit the board" in the settings (or server.py --quit) ends it.
+A second click while the board runs only opens the browser. The shortcut points at this folder and at the Python running this script: after moving the folder,
 run the installer again.
 """
 import os
@@ -21,18 +21,19 @@ NAME = "Application Board"
 
 def desktop_entry():
     return (f"[Desktop Entry]\nType=Application\nName={NAME}\nComment=Job applications board\n"
-            f'Exec="{sys.executable}" "{SERVER}" --open\nIcon={APP / "icon.svg"}\nTerminal=true\n'
+            f'Exec="{sys.executable}" "{SERVER}" --open --background\nIcon={APP / "icon.svg"}\nTerminal=false\n'
             "Categories=Office;\n")
 
 
 def mac_command():
-    return f'#!/bin/sh\nexec "{sys.executable}" "{SERVER}" --open\n'
+    return f'#!/bin/sh\nexec "{sys.executable}" "{SERVER}" --open --background\n'
 
 
 def windows_shortcut_script(lnk):
     q = lambda s: str(s).replace("'", "''")  # PowerShell single-quoted string
+    windowless = Path(sys.executable).with_name("pythonw.exe")  # no console window
     return (f"$s = (New-Object -ComObject WScript.Shell).CreateShortcut('{q(lnk)}'); "
-            f"$s.TargetPath = '{q(sys.executable)}'; $s.Arguments = '\"{q(SERVER)}\" --open'; "
+            f"$s.TargetPath = '{q(windowless if windowless.is_file() else sys.executable)}'; $s.Arguments = '\"{q(SERVER)}\" --open'; "
             f"$s.WorkingDirectory = '{q(APP)}'; $s.Save()")
 
 
@@ -67,7 +68,7 @@ def uninstall():
 
 def selftest():
     entry = desktop_entry()
-    assert f'"{SERVER}" --open' in entry and "Terminal=true" in entry
+    assert f'"{SERVER}" --open --background' in entry and "Terminal=false" in entry
     assert "''" in windows_shortcut_script("C:/it's/x.lnk")
     print("ok")
 

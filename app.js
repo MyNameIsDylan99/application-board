@@ -7,7 +7,7 @@ const cols = () => showArchive ? [...COLS, "archived"] : COLS;
 const PANELS = ["list", "editor", "feedback", "preview"];
 const DEFAULT_LAYOUT = {zones: {left: ["list"], center: ["editor"], right: ["preview"], bottom: ["feedback"]}, sizes: {left: 300, right: 420, bottom: 190}, hidden: ["preview"], max: null};
 const ACCENTS = ["", "#2b5fd9", "#1f7a4a", "#b3261e", "#a35c00", "#6b3fa0", "#0e7c86"];
-let S = {theme: "system", accent: "", lang: "de", vim: true, model: "", root: ""};  // settings from the server
+let S = {theme: "system", accent: "", lang: "de", vim: false, advanced: false, model: "", root: ""};  // settings from the server
 let L = structuredClone(DEFAULT_LAYOUT);
 let items = [], sel = 0, cur = null, mtime = null, dirtyEd = false, dirtyFb = false, loading = false, preview = false, mode = "";
 let filter = "", activePanel = "list", settingsOpen = false;
@@ -61,6 +61,8 @@ function translate() {
   if (jdata) { renderCards(); renderRuns(); }
   if (jcfg) renderConfig();
   if (typeof applyKeys === "function") applyKeys();
+  if (typeof profLoaded !== "undefined" && profLoaded) translateProfile();
+  if (typeof dossier !== "undefined" && dossier && dossier.lang !== S.lang) renderDossier();
 }
 
 // ---------- Live view ----------
@@ -543,12 +545,33 @@ async function poll(path) {
 // ---------- Finalize: Word and PDF from the template, then checks, then column Final ----------
 async function finalizeLetter(it = cur) {
   if (!it || finalizing.has(it.path) || running.has(it.path)) return;
+  if (!S.tools?.soffice && !await findLibre()) { openLibre(it); return; }
   if (cur?.path === it.path && (dirtyEd || dirtyFb)) await save();
   try { await postJson("/api/finalize", {path: it.path}); } catch (e) { msg(t("error") + e.message, true); return; }
   finalizing.add(it.path); jobUi(); renderList();
   msg(it.company + t("fin_started"));
   pollFin(it.path);
 }
+function applyTools() {
+  const missing = Object.entries(S.tools || {}).filter(([, ok]) => !ok).map(([k]) => ({soffice: "LibreOffice", pdftotext: "Poppler"}[k] || k));
+  $("#sInfo").textContent = `${t("s_version")} ${S.version || "?"} · ${t("s_config")} ${S.config_dir || "?"} · ` + (missing.length ? `${t("s_missing")}: ${missing.join(", ")}` : t("s_all_tools"));
+  $("#rLo").hidden = !!S.tools?.soffice;
+}
+// LibreOffice makes the PDFs; without it a dialog shows how to install it and goes on with the letter once it is there
+let libreFor = null;
+async function findLibre() {
+  const s = await api("/api/settings").catch(() => null);
+  if (s) { S.tools = s.tools; applyTools(); }
+  return !!S.tools?.soffice;
+}
+function openLibre(it = null) { libreFor = it; $("#loMsg").textContent = ""; $("#libre").classList.add("on"); $("#libre a").focus(); }
+$("#bLo").onclick = () => openLibre();
+$("#bLoCheck").onclick = async () => {
+  if (!await findLibre()) { $("#loMsg").textContent = t("lo_still"); return; }
+  $("#libre").classList.remove("on"); msg(t("lo_ok"));
+  if (libreFor) finalizeLetter(libreFor);
+};
+$("#libre").onclick = e => { if (e.target === $("#libre") || e.target.closest(".close")) $("#libre").classList.remove("on"); };
 async function pollFin(path) {
   const j = await waitJob("finalize", path);
   finalizing.delete(path);
@@ -780,10 +803,13 @@ function applySettings() {
     if (cm === prEd) continue;  // keeps its own keys (Ctrl+S)
     cm.setOption("extraKeys", S.vim ? {} : {Esc: focusList});
   }
-  $("#sTheme").value = S.theme; setSeg($("#sLang"), S.lang); $("#sVim").checked = !!S.vim; $("#sSpell").checked = S.spellcheck !== false; $("#sUpdate").checked = !!S.update_check;
+  for (const [c, on] of [["adv", S.advanced], ["vim", S.vim]]) { root.classList.toggle(c, !!on); try { localStorage.setItem("rv-" + c, on ? "1" : "0"); } catch {} }
+  for (const id of ["#rVim", "#hVim"]) $(id).classList.toggle("adv-only", !S.vim);  // while Vim is on, its switch stays in sight
+  for (const b of $$("button[data-key]")) b.title = S.vim ? b.dataset.key : "";
+  $("#sAdv").checked = !!S.advanced;
+  $("#sTheme").value = S.theme; setSeg($("#sLang"), S.lang); renderMailApps(); $("#sVim").checked = !!S.vim; $("#sSpell").checked = S.spellcheck !== false; $("#sUpdate").checked = !!S.update_check;
   for (const cm of [ed, fb]) cm.setOption("spellcheck", S.spellcheck !== false);
-  const missing = Object.entries(S.tools || {}).filter(([, ok]) => !ok).map(([k]) => ({soffice: "LibreOffice", pdftotext: "Poppler"}[k] || k));
-  $("#sInfo").textContent = `${t("s_version")} ${S.version || "?"} · ${t("s_config")} ${S.config_dir || "?"} · ` + (missing.length ? `${t("s_missing")}: ${missing.join(", ")}` : t("s_all_tools"));
+  applyTools();
   $("#sAccent").value = S.accent || getComputedStyle(root).getPropertyValue("--accent").trim() || "#2b5fd9";
   $("#rootPath").value = S.root;
   for (const b of $$("#swatches button")) b.classList.toggle("on", b.dataset.accent === (S.accent || ""));
@@ -825,6 +851,14 @@ function fillThemes() {
 }
 $("#sTheme").onchange = e => setSetting({theme: e.target.value});
 $("#sLang").onchange = () => setSetting({lang: segVal($("#sLang"))});
+$("#sMail").onchange = e => setSetting({mail_app: e.target.value});
+function renderMailApps() {
+  const web = ["gmail", "outlook_com", "outlook_365", "yahoo"], opt = ([k, name, found]) => `<option value="${k}">${esc(name)}${found ? "" : ` (${t("s_mail_none")})`}</option>`;
+  $("#sMail").innerHTML = `<option value="auto">${t("s_mail_auto")}</option><optgroup label="${t("s_mail_local")}">${S.mailapps.filter(a => !web.includes(a[0])).map(opt).join("")}</optgroup>` +
+    `<optgroup label="${t("s_mail_web")}">${S.mailapps.filter(a => web.includes(a[0])).map(opt).join("")}</optgroup>`;
+  $("#sMail").value = S.mail_app || "auto";
+}
+$("#sAdv").onchange = async e => { if (await setSetting({advanced: e.target.checked}) && !S.advanced && !live) setLive(true); };  // the way back from the raw text is hidden then
 $("#sVim").onchange = e => setSetting({vim: e.target.checked});
 $("#sSpell").onchange = e => setSetting({spellcheck: e.target.checked});
 $("#sUpdate").onchange = async e => { if (await setSetting({update_check: e.target.checked}) && e.target.checked) checkUpdate(true); };
@@ -837,9 +871,9 @@ async function checkUpdate(tell) {
   let asked = ""; try { asked = localStorage.getItem("rv-update-asked") || ""; } catch {}
   if (tell || asked !== u.latest) {
     try { localStorage.setItem("rv-update-asked", u.latest); } catch {}
-    if (confirm(t("upd_ask").replace("{latest}", u.latest).replace("{current}", u.current))) return installUpdate();
+    if (confirm(t(u.manual ? "upd_ask_manual" : "upd_ask").replace("{latest}", u.latest).replace("{current}", u.current))) return u.manual ? openUrl(u.url) : installUpdate();
   }
-  toast(`${t("upd_new")} ${u.latest} (${t("s_version")} ${u.current})`, false, {label: t("upd_install"), fn: installUpdate});
+  toast(`${t("upd_new")} ${u.latest} (${t("s_version")} ${u.current})`, false, u.manual ? {label: t("upd_download"), fn: () => openUrl(u.url)} : {label: t("upd_install"), fn: installUpdate});
 }
 // The server installs (git pull or the release zip) and restarts itself; the page waits for it and reloads
 async function installUpdate() {
@@ -853,6 +887,27 @@ async function installUpdate() {
   }
   msg(t("error") + "restart", true);
 }
+$("#bQuit").onclick = async () => {
+  if (dirtyEd || dirtyFb) await save();
+  if (dirtyEd || dirtyFb) return;  // saving failed and said why
+  try { await postJson("/api/quit", {}); } catch (e) { msg(t("error") + e.message, true); return; }
+  document.body.innerHTML = `<p class="quitted">${esc(t("quit_done"))}</p>`;
+};
+$("#bRestart").onclick = async () => {
+  if (dirtyEd || dirtyFb) await save();
+  if (dirtyEd || dirtyFb) return;  // saving failed and said why
+  const b = $("#bRestart"); b.disabled = true; msg(t("restarting"));
+  try {
+    const {started} = await postJson("/api/restart", {});
+    for (let i = 0; i < 60; i++) {
+      await new Promise(r => setTimeout(r, 250));
+      const s = await fetch("/api/settings").then(r => r.json()).catch(() => null);
+      if (s?.started && s.started !== started) { location.reload(); return; }
+    }
+    msg(t("restart_failed"), true);
+  } catch (e) { msg(t("error") + e.message, true); }
+  b.disabled = false;
+};
 $("#sAccent").oninput = e => setSetting({accent: e.target.value});
 // font fields: the arrow always lists every font, typing completes the best match inline (the rest stays selected)
 const FONTS = ["Inter", "JetBrains Mono", "Pacifico", "Pixelify Sans", "Quicksand", "Source Serif 4"];  // shipped in vendor/fonts
@@ -927,7 +982,8 @@ function glide(box, from, to) {
   box._glideEnd = () => {
     box._glideEnd = null; anim.cancel();
     box.classList.remove("gliding"); box.style.position = pos; g.remove();
-    requestAnimationFrame(() => to.style.transition = "");  // the tab's own highlight appears at once, without fading in
+    void getComputedStyle(to).backgroundColor;  // applies the highlight while the fade is still off; otherwise it fades in from nothing (a blink)
+    to.style.transition = "";
   };
   anim.onfinish = box._glideEnd;
 }
@@ -1051,7 +1107,7 @@ $("#list").addEventListener("focus", () => { setActive("list"); mode = t("mode_l
 $("#pv").addEventListener("focus", () => setActive("preview"));
 
 // keys: keys.js (rebindable actions, leader, which-key)
-window.addEventListener("beforeunload", e => { if (dirtyEd || dirtyFb) e.preventDefault(); });
+window.addEventListener("beforeunload", e => { if (dirtyEd || dirtyFb || prDirty || formDirty()) e.preventDefault(); });
 
 
 // ---------- Views (rail) ----------
@@ -1107,12 +1163,13 @@ function fuzzy(q, s) {
   return score;
 }
 function paletteItems() {
-  const act = (label, key, run) => ({g: t("pal_actions"), label, key, run});
+  const act = (label, key, run, alias) => ({g: t("pal_actions"), label, key, run, alias});
+  const OLD = {pipeline: "Pipeline", knowledge: "Knowledge Wissen Learnings"};  // names before 0.9 still find it
   return [
-    ...Object.entries(VIEWS).map(([v, k], i) => ({g: t("pal_views"), label: t(k), key: VIEW_KEYS[v], run: () => setView(v)})),
-    ...(typeof pitems !== "undefined" ? pitems : []).map(i => ({g: t("tab_pipe"), label: `${i.company} · ${t("ph_" + i.phase)}`, key: "", run: () => { setView("pipeline"); openDossier(i.path); }})),
+    ...Object.entries(VIEWS).map(([v, k], i) => ({g: t("pal_views"), label: t(k), key: VIEW_KEYS[v], alias: OLD[v], run: () => setView(v)})),
+    ...(typeof pitems !== "undefined" ? pitems : []).map(i => ({g: t("tab_pipe"), label: `${i.company} · ${i.title ? i.title + " · " : ""}${t("ph_" + i.phase)}`, key: "", run: () => { setView("pipeline"); openDossier(i.path); }})),
     ...items.map(i => ({g: t("pal_letters"), label: `${i.company} · ${i.title || i.file}`, key: t("st_" + i.status), run: () => { setView("letters"); filter = ""; search.value = ""; sel = Math.max(0, ordered().indexOf(i)); renderList(); open(i.path).catch(() => {}); }})),
-    act(t("final"), keyHint("list.final"), () => finalizeLetter()), act(t("mark_final"), "", () => setStatus("final")), act(t("refinal"), "", () => finalizeLetter()),
+    act(t("final"), keyHint("list.final"), () => finalizeLetter(), "Finalize Finalisieren"), act(t("mark_final"), "", () => setStatus("final")), act(t("refinal"), "", () => finalizeLetter()),
     act(t("cl"), "", () => openFile(cur?.files?.cl_pdf)), act(t("cv"), "", () => openFile(cur?.files?.cv_pdf)), act(t("sent"), keyHint("list.sent"), () => setStatus("sent")), act(t("st_open"), keyHint("list.back"), () => setStatus("open")),
     act(t("am_btn"), "", () => cur && startAppMail(cur.path)),
     act(t("new_app"), keyHint("list.new"), openNewApp), act(t("versions"), keyHint("list.versions"), openVersions), act(t("pin") + " / " + t("unpin"), keyHint("list.pin"), () => togglePin()), act(t("archive"), "", () => toggleArchiveLetter()), act(t("archive_show_title"), "", () => setShowArchive(!showArchive)),
@@ -1124,15 +1181,54 @@ function paletteItems() {
     act(t("a_lang_de"), "", () => setSetting({lang: "de"})), act(t("a_lang_en"), "", () => setSetting({lang: "en"})),
     act(S.vim ? t("a_vim_off") : t("a_vim_on"), "", () => setSetting({vim: !S.vim})),
     act(t("j_start"), "", () => { setView("jobs"); setPane("run"); $("#bJStart").click(); }), act(t("help"), keyHint("help"), () => $("#help").classList.add("on")),
+    ...palJobs.map(j => ({g: t("tab_jobs"), label: `${j.company || "?"} · ${j.title}${j.place ? " · " + j.place : ""}`, key: j.date, run: () => openJob(j)})),
+    ...settingItems(),
   ];
+}
+// Every setting is found by its label: the settings, the search settings and the profile pages are read from the page itself
+const SETTING_PAGES = [
+  ["#settings section[data-sec]", "h2, h3.grp, .row > label:first-child", "settings", s => { setView("settings"); showSec(s.dataset.sec); }],
+  ["#jconfig > section", "h2, .field > label:first-child, label.sw > span", "j_config", async () => { if (!jruns.length) await loadRuns().catch(() => {}); setView("jobs"); setPane("config"); }],
+  ["#profile section[data-psec]", "h2, .lab, label.sw > span", "tab_profile", s => { setView("profile"); profileSection(s.dataset.psec); }],
+];
+function settingItems() {
+  const out = [];
+  for (const [secs, labels, g, go] of SETTING_PAGES) for (const s of $$(secs)) {
+    const head = s.querySelector("h2")?.textContent.trim() || "";
+    for (const l of s.querySelectorAll(labels)) {
+      const label = l.textContent.trim(), off = l.closest("[hidden]");
+      if (!label || off && off !== s && s.contains(off)) continue;  // e.g. the closed provider form
+      out.push({g: t(g), label: l.matches("h2") ? label : `${label} · ${head}`, key: "", run: async () => {
+        if (!S.advanced && l.closest(".adv-only") && await setSetting({advanced: true})) msg(t("s_adv_on"));
+        await go(s); reveal(l);
+      }});
+    }
+  }
+  return out;
+}
+function reveal(l) {
+  setTimeout(() => {
+    const box = l.matches("h2, h3") ? l : l.parentElement.closest(".row, .field, label") || l;  // the row around the label, so its control gets the focus
+    box.scrollIntoView({block: "center"}); box.classList.add("found"); setTimeout(() => box.classList.remove("found"), 1600);
+    if (box !== l) box.querySelector("input:not([type=hidden]), select, textarea, .seg button.on")?.focus({preventScroll: true});
+  }, 60);
+}
+// Jobs of every search run, loaded when the palette opens
+let palJobs = [];
+async function openJob(j) {
+  await loadRuns(j.run);  // before setView, which would otherwise open the newest run
+  setView("jobs"); setPane("results");
+  $("#jText").value = j.title; renderCards();
+  $("#jcards .card")?.scrollIntoView({block: "center"});
 }
 function openPalette() {
   $("#palette").classList.add("on"); $("#palIn").value = ""; renderPalette(); $("#palIn").focus();
+  api("/api/search/jobs").then(j => { palJobs = j; if ($("#palette").classList.contains("on")) renderPalette(); }).catch(() => {});
 }
 function closePalette() { $("#palette").classList.remove("on"); if (view === "letters" && !ed.hasFocus() && !fb.hasFocus()) focusList(); }
 function renderPalette() {
   const q = $("#palIn").value.trim().replace(/^:/, "").toLowerCase();
-  palItems = paletteItems().map(it => [fuzzy(q, it.label), it]).filter(x => x[0] > 0).sort((a, b) => b[0] - a[0]).slice(0, 14).map(x => x[1]);
+  palItems = paletteItems().map(it => [fuzzy(q, it.label) || (q && it.alias?.toLowerCase().includes(q) ? 50 : 0), it]).filter(x => x[0] > 0).sort((a, b) => b[0] - a[0]).slice(0, 14).map(x => x[1]);
   palSel = Math.min(palSel, Math.max(0, palItems.length - 1));
   const el = $("#palList"); el.innerHTML = ""; let g = null;
   if (!palItems.length) el.innerHTML = `<div class="palg">${t("pal_none")}</div>`;
@@ -1205,6 +1301,7 @@ function renderCards() {
       (gone ? `<span class="tag gone" title="${esc(`${s.check.reason} (${s.check.checked})`)}">${t("j_gone")}</span>` : "") +
       (s.applied ? `<span class="tag applied">${t("j_applied")}</span>` : s.new ? `<span class="tag new">${t("j_new")}</span>` : "") + `</div>` +
       (s.workload ? `<p><b>${t("j_workload")}</b>${esc(s.workload)}</p>` : "") +
+      (s.pay ? `<p><b>${t("j_pay")}</b>${esc(s.pay)}</p>` : "") +
       (s.pros ? `<p><b>${t("j_pros")}</b>${esc(s.pros)}</p>` : "") + (s.gaps ? `<p><b>${t("j_gaps")}</b>${esc(s.gaps)}</p>` : "") +
       (s.hint ? `<p><b>${t("j_hint")}</b>${esc(s.hint)}</p>` : "") +
       (s.also ? `<p><b>${t("j_also")}</b>${[...s.also.matchAll(/(https?:\/\/\S+)(?: \(([^)]*)\))?/g)].map(m => `<a href="${esc(m[1])}" target="_blank" rel="noopener">${esc(m[2] || new URL(m[1]).hostname)}</a>`).join(", ")}</p>` : "") + (!s.pros && !s.gaps && s.md ? `<div class="md">${md(s.md)}</div>` : "") +
@@ -1264,8 +1361,8 @@ async function loadConfig() { [jcfg, jsrc] = await Promise.all([api("/api/search
 // Backspace in the empty input takes the last tag back for editing, × removes one.
 function tagVals(box) { return [...box.querySelectorAll(".tag > span")].map(x => x.textContent); }
 function addTag(box, text) {
-  const v = text.trim(), have = tagVals(box).map(x => x.toLowerCase());
-  if (!v || have.includes(v.toLowerCase())) return;
+  const v = box.dataset.raw != null ? text : text.trim(), low = x => box.dataset.raw != null ? x : x.toLowerCase();  // data-raw: spaces and case count
+  if (!v || tagVals(box).some(x => low(x) === low(v))) return;
   const g = document.createElement("span"); g.className = "tag";
   g.innerHTML = `<span>${esc(v)}</span><button type="button" class="x" aria-label="${esc(t("j_remove"))}: ${esc(v)}">×</button>`;
   box.insertBefore(g, box.querySelector("input"));
@@ -1274,14 +1371,14 @@ function setTags(box, vals) { box.querySelectorAll(".tag").forEach(x => x.remove
 function getTags(box) { const i = box.querySelector("input"); addTag(box, i.value); i.value = ""; return tagVals(box); }  // a typed, not yet added value counts
 function tagKey(e) {
   const i = e.target, box = i.closest?.(".tags"); if (!box || i.tagName !== "INPUT") return;
-  if ((e.key === "Enter" || (e.key === "Tab" && !e.shiftKey)) && i.value.trim()) { e.preventDefault(); addTag(box, i.value); i.value = ""; }
+  if ((e.key === "Enter" || (e.key === "Tab" && !e.shiftKey)) && (box.dataset.raw != null ? i.value : i.value.trim())) { e.preventDefault(); addTag(box, i.value); i.value = ""; }
   else if (e.key === "Backspace" && !i.value && box.querySelector(".tag")) { e.preventDefault(); const g = [...box.querySelectorAll(".tag")].pop(); i.value = g.firstChild.textContent; g.remove(); }
 }
 const jc = document;  // tag fields, sliders and button groups work the same everywhere
 jc.addEventListener("keydown", tagKey);
 jc.addEventListener("paste", e => {
-  const box = e.target.closest?.(".tags"), text = e.clipboardData?.getData("text") || ""; if (!box || !/[\n;]/.test(text)) return;
-  e.preventDefault(); text.split(/[\n;]/).forEach(v => addTag(box, v));
+  const box = e.target.closest?.(".tags"), text = e.clipboardData?.getData("text") || ""; const sep = box?.dataset.raw != null ? /\r?\n/ : /[\n;]/; if (!box || !sep.test(text)) return;
+  e.preventDefault(); text.split(sep).forEach(v => addTag(box, v));
 });
 jc.addEventListener("focusout", e => { const box = e.target.closest?.(".tags"); if (box && e.target.tagName === "INPUT") { addTag(box, e.target.value); e.target.value = ""; } });
 jc.addEventListener("click", e => {
@@ -1297,7 +1394,7 @@ function syncSlide(sl, from) {
   const pct = x => (x.value - x.min) / (x.max - x.min);
   sl.style.setProperty("--a", r2 ? pct(r) : 0); sl.style.setProperty("--b", pct(r2 || r));
   const name = sl.closest(".field").querySelector("label").textContent;
-  r.ariaLabel = r2 ? `${name} ${t("j_target_min")}` : name; r.ariaValueText = n.value; if (r2) { r2.ariaLabel = `${name} ${t("j_target_max")}`; r2.ariaValueText = n2.value; }
+  r.ariaLabel = r2 ? `${name} ${t("j_target_min")}` : name; r.ariaValueText = n.value; if (r2) { r2.ariaLabel = `${name} ${t("j_target_max")}`; r2.ariaValueText = n2.value; n.ariaLabel = r.ariaLabel; n2.ariaLabel = r2.ariaLabel; }
 }
 jc.addEventListener("input", e => { const sl = e.target.closest(".slide"); if (sl) syncSlide(sl, e.target); });
 function setSeg(seg, v) { for (const b of seg.children) { b.classList.toggle("on", b.dataset.v === String(v)); b.ariaPressed = b.dataset.v === String(v); } }
@@ -1315,18 +1412,21 @@ function renderConfig() {  // the keys of jcfg (fields, places, radius_km, ...) 
   });
   setTags($("#jPlaces"), c.places); setTags($("#jLiPlaces"), c.linkedin_places); setTags($("#jExcl"), c.exclude); setTags($("#jRemotePlaces"), c.remote_places); setTags($("#jCompanies"), c.companies);
   $("#jRadius").value = c.radius_km; $("#jFresh").value = c.max_age_days; $("#jTargetMin").value = c.target_min; $("#jTargetMax").value = c.target_max; $("#jMaxDetails").value = c.max_details;
+  $("#jWage").checked = !!c.wage; $("#jWageMin").value = c.wage_min; $("#jWageMax").value = c.wage_max;
   $$("#jconfig .slide").forEach(sl => syncSlide(sl));
   $("#jRemote").checked = !!c.remote; setSeg($("#jPages"), c.pages || 1); $("#jScale").value = c.scale; renderSources();
   $("#jAuto").checked = !!c.auto; $("#jAutoHour").value = c.auto_hour ?? 8;
   const sel = $("#jProvider"); sel.innerHTML = `<option value="">(${t("p_tasks")}: ${t("t_rate")})</option>` + (S.providers || []).map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("");
   sel.value = c.provider || "";
   $("#jModel").value = c.model || ""; setSeg($("#jEffort"), c.effort || "");
+  sel.onchange = loadJobModels; loadJobModels();
 }
 function collectConfig() {
   const c = jcfg;
   c.fields = $$("#jfields .jfield").map(d => ({name: d.querySelector(".name").value.trim(), terms: getTags(d.querySelector(".terms")), on: d.querySelector(".on").checked})).filter(x => x.name);
   c.places = getTags($("#jPlaces")); c.linkedin_places = getTags($("#jLiPlaces")); c.exclude = getTags($("#jExcl"));
   c.radius_km = +$("#jRadius").value || 60; c.max_age_days = +$("#jFresh").value || 30; c.target_min = +$("#jTargetMin").value || 15; c.target_max = Math.max(c.target_min, +$("#jTargetMax").value || 25);
+  c.wage = $("#jWage").checked; c.wage_min = +$("#jWageMin").value || 0; c.wage_max = +$("#jWageMax").value || 250000;
   c.max_details = +$("#jMaxDetails").value || 60; c.remote = $("#jRemote").checked; c.pages = +segVal($("#jPages")) || 1; c.remote_places = getTags($("#jRemotePlaces"));
   if ($("#jsrclist .cantons")) c.cantons = getTags($("#jsrclist .cantons")).flatMap(x => x.split(/[\s,;]+/)).filter(Boolean);
   c.sources = Object.fromEntries($$("#jsrclist .jsrc[data-id]").map(d => [d.dataset.id, d.querySelector(".on").checked]));
@@ -1418,7 +1518,7 @@ $("#bJStart").onclick = async () => {
 $("#bJStop").onclick = () => postJson("/api/search/stop", {}).catch(() => {});
 
 // ---------- AI providers ----------
-const TEMPLATES = {OpenAI: ["https://api.openai.com/v1", "gpt-5"], OpenRouter: ["https://openrouter.ai/api/v1", "anthropic/claude-sonnet-4.5"], Mistral: ["https://api.mistral.ai/v1", "mistral-large-latest"],
+const TEMPLATES = {OpenAI: ["https://api.openai.com/v1", "gpt-6.2-sol"], OpenRouter: ["https://openrouter.ai/api/v1", "anthropic/claude-sonnet-4.5"], Mistral: ["https://api.mistral.ai/v1", "mistral-large-latest"],
   Groq: ["https://api.groq.com/openai/v1", "llama-3.3-70b-versatile"], Together: ["https://api.together.xyz/v1", "meta-llama/Llama-3.3-70B-Instruct-Turbo"],
   Ollama: ["http://localhost:11434/v1", "llama3"], "LM Studio": ["http://localhost:1234/v1", "local-model"]};
 // Usage: key figures of this month, a stacked bar chart per day or month (by task), the share per task, and the full table.
@@ -1466,8 +1566,87 @@ async function renderUsage() {
     rows.map(r => `<tr><td>${esc(r.month)}</td><td>${esc(task(r.task))}</td><td>${esc(r.provider)}</td><td>${n(r.n)}</td><td>${n(r.in)}</td><td>${n(r.out)}</td><td>${r.cost ? r.cost.toFixed(2) : ""}</td></tr>`).join("") + `</table></details>`;
   $("#uMetric").onchange = () => { usageMetric = segVal($("#uMetric")); renderUsage(); };
 }
+// ---------- "Which AI do you have?": a card per AI with the steps to connect it; everything else is in the provider form ----------
+const AI_CARDS = {
+  claude: {name: "Claude", type: "anthropic", url: "https://platform.claude.com/keys/api-keys", pay: "https://platform.claude.com/spending/billing"},
+  chatgpt: {name: "ChatGPT", type: "openai-compatible", base_url: "https://api.openai.com/v1", model: "gpt-6.2-sol", url: "https://platform.openai.com/api-keys", pay: "https://platform.openai.com/settings/organization/billing/overview"},
+  gemini: {name: "Gemini", type: "gemini", model: "gemini-3.8-flash", url: "https://aistudio.google.com/apikey"},
+  local: {name: "Ollama", type: "openai-compatible", base_url: "http://localhost:11434/v1", url: "https://ollama.com/download"},
+  none: {},
+};
+// Claude Code on this computer uses the Claude subscription, so no key is needed
+const aiCard = k => k === "claude" && S.claude_code ? {name: "Claude Code", type: "claude-code"} : AI_CARDS[k];
+const cardProvider = c => (S.providers || []).find(p => p.type === c.type && (p.base_url || "") === (c.base_url || ""));
+function renderAiCards() {
+  const tested = flag("rv-ai-ok"), open = $("#aiSetup").hidden ? "" : $("#aiSetup").dataset.card;
+  $("#aiCards").innerHTML = Object.keys(AI_CARDS).map(k => {
+    const p = k !== "none" && cardProvider(aiCard(k)), used = tested && p && S.tasks?.feedback === p.id;
+    return `<button type="button" data-card="${k}" aria-pressed="${k === open}" class="${k === open ? "on" : ""}"><b>${esc(t("ai_c_" + k))}</b><span>${esc(t(k === "claude" && S.claude_code ? "ai_d_claude_code" : "ai_d_" + k))}</span>${used ? `<em>✓ ${esc(t("ai_used"))}</em>` : ""}</button>`;
+  }).join("");
+  for (const b of $$("#aiCards button")) b.onclick = () => openAiCard(b.dataset.card);
+}
+async function openAiCard(k) {
+  const el = $("#aiSetup"), c = aiCard(k);
+  if (k === "none") {
+    el.hidden = true; el.innerHTML = "";
+    try { await skipAi(); $("#smsg").textContent = t("fs_skipped_msg"); } catch (e) { $("#smsg").textContent = t("error") + e.message; }
+    return;
+  }
+  el.dataset.card = k; el.dataset.lang = S.lang; el.hidden = false;
+  const link = (url, text) => `<a href="${url}" target="_blank" rel="noopener">${esc(text)}</a>`;
+  const steps = t(c.type === "claude-code" ? "ai_s_claude_code" : "ai_s_" + k).map(s => `<li>${esc(s).replace("{key}", link(c.url, t("ai_keypage"))).replace("{pay}", link(c.pay, t("ai_paypage")))
+    .replace("{get}", link(c.url, "ollama.com")).replace("{context}", link("https://docs.ollama.com/context-length", t("ai_context"))).replace(/`([^`]+)`/g, "<code>$1</code>")}</li>`).join("");
+  const key = ["anthropic", "gemini"].includes(c.type) || k === "chatgpt", saved = cardProvider(c);
+  el.innerHTML = `<ol>${steps}</ol>` +
+    (key ? `<div class="row"><label for="aiKey">${esc(t("ai_key"))}</label><input id="aiKey" type="password" autocomplete="off" class="wideinput" placeholder="${esc(saved?.key_masked || "")}"></div>` : "") +
+    (k === "local" ? `<div class="row"><label for="aiModel">${esc(t("p_model"))}</label><select id="aiModel"></select><button type="button" id="aiAgain">${esc(t("ai_again"))}</button></div>` : "") +
+    `<p class="hint">${esc(t(c.type === "claude-code" ? "ai_n_claude_code" : "ai_n_" + k))} ${esc(t("ai_all"))}</p>` +
+    `<div class="row"><button type="button" class="primary" id="aiGo">${esc(t("ai_go"))}</button><span id="aiMsg" role="status"></span></div>`;
+  renderAiCards();
+  if (key) { $("#aiKey").focus(); $("#aiKey").onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); connectAi(k); } }; }
+  $("#aiGo").onclick = () => connectAi(k);
+  if (k === "local") {
+    const say = $("#aiMsg"), models = async () => {
+      $("#aiGo").disabled = true; say.className = ""; say.textContent = t("p_models_loading");
+      const r = await postJson("/api/providers/models", {type: c.type, base_url: c.base_url, fresh: true}).catch(() => ({models: []}));
+      if (!say.isConnected) return;  // another card was opened meanwhile
+      fillModels($("#aiModel"), r.models);
+      if (r.models.includes(saved?.model)) $("#aiModel").value = saved.model;
+      $("#aiGo").disabled = !r.models.length; say.textContent = r.models.length ? "" : t("ai_no_models");
+    };
+    $("#aiAgain").onclick = models; await models();
+  }
+}
+// What the error of a provider means for someone who only pasted a key; the original text follows in brackets
+function aiError(c, text) {
+  const k = c.type === "claude-code" ? "ai_e_claude" : /HTTP 429|credit|quota|billing/i.test(text) ? "ai_e_credit" : /HTTP 40[13]|api key/i.test(text) ? "ai_e_key" : /Connection failed/.test(text) ? "ai_e_net" : "";
+  return k ? `${t(k)} (${text})` : t("error") + text;
+}
+async function connectAi(k) {
+  const c = aiCard(k), old = cardProvider(c), say = $("#aiMsg"), go = $("#aiGo"), key = $("#aiKey")?.value.trim() || "";
+  const show = (cls, text) => { say.className = cls; say.textContent = text; };
+  if ($("#aiKey") && !key && !old?.key_masked) { show("fail", t("ai_need_key")); $("#aiKey").focus(); return; }
+  go.disabled = true; show("", t("p_testing"));
+  try {
+    const p = {...old, id: old?.id || "easy-" + k, name: old?.name || c.name, type: c.type, base_url: c.base_url || "", model: $("#aiModel")?.value || old?.model || c.model || ""};
+    S = await postJson("/api/providers", {provider: p, key}); delete modelCache[p.id];
+    const r = await postJson("/api/providers/test", {id: p.id});
+    if (r.ok) {  // only a working AI takes over; "no AI" for the optional checks stays, unless it came from "without AI"
+      const skipped = flag("rv-ai-skip");
+      const tasks = Object.keys(S.tasks).filter(x => S.tasks[x] || ["rate", "draft"].includes(x) || x === "check" && skipped);
+      await setSetting({tasks: Object.fromEntries(tasks.map(x => [x, p.id]))});
+      try { localStorage.setItem("rv-ai-ok", "1"); localStorage.removeItem("rv-ai-skip"); } catch {}
+      if ($("#aiKey")) $("#aiKey").value = "";
+      show("ok", t("ai_done"));
+    } else show("fail", aiError(c, r.text || ""));
+    renderProviders();
+  } catch (e) { show("fail", t("error") + e.message); }
+  go.disabled = false; nudgeSoon();
+}
 function renderProviders() {
   renderUsage();
+  if ($("#aiSetup").dataset.lang !== S.lang) { $("#aiSetup").hidden = true; $("#aiSetup").innerHTML = ""; }
+  renderAiCards();
   const el = $("#plist"); el.innerHTML = "";
   for (const p of S.providers || []) {
     const d = document.createElement("div"); d.className = "prov";
@@ -1480,6 +1659,15 @@ function renderProviders() {
       r.className = "res " + (j.ok ? "ok" : "fail"); r.textContent = (j.ok ? t("p_ok") + " (" + j.ms + " ms): " : t("p_fail") + ": ") + (j.text || "");
     };
     d.querySelector(".edit").onclick = () => openProviderForm(p);
+    newerModel(p).then(m => {
+      if (!m) return;
+      const n = document.createElement("span"); n.className = "newer";
+      n.innerHTML = `${esc(t("p_newer"))} <b></b> <button type="button">${esc(t("p_newer_use"))}</button>`; n.querySelector("b").textContent = m;
+      n.querySelector("button").onclick = async () => {
+        try { S = await postJson("/api/providers", {provider: {...p, model: m}}); applySettings(); $("#smsg").textContent = t("p_saved"); } catch (e) { $("#smsg").textContent = t("error") + e.message; }
+      };
+      d.querySelector(".meta").after(n);
+    });
     d.querySelector(".del").onclick = async () => {
       if (!confirm(t("p_delete") + " " + p.name + "?")) return;
       try { S = await postJson("/api/providers", {delete: p.id}); applySettings(); $("#smsg").textContent = t("p_deleted"); } catch (e) { $("#smsg").textContent = t("error") + e.message; }
@@ -1493,6 +1681,35 @@ function renderProviders() {
     sel.onchange = () => setSetting({tasks: {[sel.dataset.task]: sel.value}});
   }
 }
+// ---------- Model lists from the provider ----------
+const modelCache = {};  // provider id -> Promise of the model ids (the server caches them for an hour as well)
+const providerModels = id => modelCache[id] ??= postJson("/api/providers/models", {id}).then(r => r.models).catch(() => []);
+// "claude-opus-5-5" and "claude-opus-4-1-20250805" are both line "claude-opus-#": a version number becomes #, a date suffix goes
+const modelLine = id => id.toLowerCase().replace(/-?\d{8}$/, "").replace(/\d+(?:[.-]\d+)*/g, "#");
+// A newer model of the same line as the chosen one, for providers that list their models newest first
+async function newerModel(p) {
+  if (!p.model || !["anthropic", "openai-compatible"].includes(p.type)) return "";
+  const ids = await providerModels(p.id), line = modelLine(p.model), first = ids.find(m => modelLine(m) === line);
+  return first && first !== p.model && ids.indexOf(first) < ids.indexOf(p.model) ? first : "";  // only when the chosen one is listed too, so it is older
+}
+function fillModels(list, ids) { list.replaceChildren(...ids.map(m => new Option(m, m))); }
+// The form asks with what is typed (type, base URL, a new key), so the list is there before saving
+let pModelsSeq = 0;
+async function loadFormModels() {
+  const ty = segVal($("#pType")), seq = ++pModelsSeq, info = $("#pModelsInfo");
+  if (ty === "cli") { fillModels($("#pModels"), []); info.textContent = ""; return; }
+  info.textContent = t("p_models_loading");
+  const r = await postJson("/api/providers/models", {id: $("#pId").value, type: ty, base_url: $("#pBase").value.trim(), key: $("#pKey").value.trim()}).catch(e => ({models: [], error: e.message}));
+  if (seq !== pModelsSeq) return;  // a newer request is on its way
+  fillModels($("#pModels"), r.models);
+  info.textContent = r.models.length ? t(ty === "claude-code" ? "p_models_alias" : "p_models_found").replace("{n}", r.models.length) : r.error ? t("p_models_fail") : "";
+  info.title = r.error || "";
+}
+async function loadJobModels() {
+  const id = $("#jProvider").value || S.tasks?.rate || "";
+  fillModels($("#jModels"), id ? await providerModels(id) : []);
+}
+
 function providerRows() {
   const ty = segVal($("#pType"));
   for (const el of $$("#pform [data-for]")) el.classList.toggle("show", el.dataset.for.split(" ").includes(ty));
@@ -1503,21 +1720,22 @@ function openProviderForm(p) {
   $("#pId").value = p?.id || ""; $("#pName").value = p?.name || ""; setSeg($("#pType"), p?.type || "openai-compatible"); $("#pModel").value = p?.model || "";
   $("#pBase").value = p?.base_url || ""; $("#pCmd").value = p?.cmd || ""; $("#pTemp").value = p?.temperature ?? ""; $("#pMax").value = p?.max_tokens ?? "";
   $("#pKey").value = ""; $("#pClearKey").checked = false; $("#pKeyMasked").textContent = p?.key_masked || "";
-  providerRows(); $("#pName").focus();
+  providerRows(); $("#pName").focus(); loadFormModels();
 }
-$("#pType").onchange = providerRows;
+$("#pType").onchange = () => { providerRows(); loadFormModels(); };
+$("#pBase").onchange = loadFormModels; $("#pKey").onchange = loadFormModels;
 $("#bPAdd").onclick = () => openProviderForm(null);
 $("#bPCancel").onclick = () => { $("#pform").hidden = true; };
 for (const [name, [base, model]] of Object.entries(TEMPLATES)) {
   const b = document.createElement("button"); b.type = "button"; b.textContent = name;
-  b.onclick = () => { $("#pBase").value = base; if (!$("#pModel").value) $("#pModel").value = model; if (!$("#pName").value) $("#pName").value = name; };
+  b.onclick = () => { $("#pBase").value = base; if (!$("#pModel").value) $("#pModel").value = model; if (!$("#pName").value) $("#pName").value = name; loadFormModels(); };
   $("#ptemplates").append(b);
 }
 $("#pform").onsubmit = async e => {
   e.preventDefault();
   const body = {provider: {id: $("#pId").value, name: $("#pName").value, type: segVal($("#pType")), model: $("#pModel").value, base_url: $("#pBase").value, cmd: $("#pCmd").value,
     temperature: $("#pTemp").value, max_tokens: $("#pMax").value}, key: $("#pKey").value, clear_key: $("#pClearKey").checked};
-  try { S = await postJson("/api/providers", body); $("#pKey").value = ""; $("#pform").hidden = true; applySettings(); $("#smsg").textContent = t("p_saved"); }
+  try { S = await postJson("/api/providers", body); delete modelCache[body.provider.id]; $("#pKey").value = ""; $("#pform").hidden = true; applySettings(); $("#smsg").textContent = t("p_saved"); }
   catch (err) { $("#pmsg").textContent = t("error") + err.message; }
 };
 
@@ -1720,5 +1938,5 @@ async function restoreSession() {
   try { if (sessionStorage.getItem("rv-updated")) { sessionStorage.removeItem("rv-updated"); api("/api/update").then(u => msg(`${t("upd_done")} ${u.current}`)).catch(() => {}); } } catch {}
   let first = false;
   try { first = localStorage.getItem("rv-first-start") === "1"; localStorage.removeItem("rv-first-start"); } catch {}
-  if (first) { setView("profile"); profileSection("details"); msg(t("su_welcome")); } else msg(t("hint"));
+  if (first) { setView("profile"); profileSection("details"); msg(t("su_welcome")); } else msg(t(S.vim ? "hint" : "hint_simple"));
 })().catch(e => msg(t("no_server") + e.message, true));

@@ -21,5 +21,6 @@ The server only listens on `127.0.0.1`. Data goes out only in these cases, and o
 | Drafting from a link | The address of the posting | The site of the posting |
 | "Still open?" in the job search | A request for each posting of the run | The sites of the postings (the portals through their public APIs) |
 | Update check (off until you switch it on) | A request for the newest release, with no data of yours; when you agree to update, the download of the release zip (or `git pull`) | api.github.com |
+| Opening a draft in Gmail, Outlook.com, Outlook 365 or Yahoo Mail (only when chosen as mail app) | Recipient, subject and text of the mail, in the address your browser opens | That mail site |
 
-Never sent: API keys (they stay in `secrets.json` and never reach the browser), your Thunderbird mails (read locally, only a mail you add to a log can later be part of a prompt), the usage log (numbers only, kept in the config folder).
+Never sent: API keys (they stay in `secrets.json` and never reach the browser), the mails of your mail program (read locally, only a mail you add to a log can later be part of a prompt), the usage log (numbers only, kept in the config folder).

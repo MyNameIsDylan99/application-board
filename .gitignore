@@ -3,6 +3,9 @@ settings.json
 secrets.json
 *.tmp
 
+# built installers
+dist/
+
 # Python
 __pycache__/
 *.pyc

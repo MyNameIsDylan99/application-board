@@ -1,12 +1,16 @@
 name: release
-# Push a tag like v0.5.0: the tests run, then a zip of the app (with a REPO file for the update check) becomes a GitHub release.
+# Push a tag like v0.5.0: the tests run and the installers are built, then they and a zip of the app (with a REPO file for
+# the update check) become a GitHub release.
 on:
   push:
     tags: ["v*"]
 permissions:
   contents: write
 jobs:
+  installers:
+    uses: ./.github/workflows/installers.yml
   release:
+    needs: installers
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -27,8 +31,13 @@ jobs:
           mkdir "$tmp/application-board" && echo "$GITHUB_REPOSITORY" > "$tmp/application-board/REPO"
           (cd "$tmp" && zip "$GITHUB_WORKSPACE/$name.zip" application-board/REPO)
           sha256sum "$name.zip" > "$name.zip.sha256"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: installer-*
+          path: installers
+          merge-multiple: true
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" application-board-*.zip* --title "$GITHUB_REF_NAME" --notes "See CHANGELOG.md. Unzip, then run ./application-board --open (Windows: application-board.cmd --open, untested so far)."
+          gh release create "$GITHUB_REF_NAME" application-board-*.zip* installers/* --title "$GITHUB_REF_NAME" --notes "Windows: Setup.exe. Mac: the .dmg for Apple Silicon (M1 and newer) or Intel. Linux: the .AppImage. The first start is explained in docs/setup.md, the changes are in CHANGELOG.md. The .zip is for running it with your own Python."

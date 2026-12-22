@@ -1,7 +1,14 @@
 # Limits
 
 - New data folders start with jobs.ch (Switzerland) and LinkedIn switched on; the other sources are one click away under Job search → Search settings. The sources are public interfaces and feeds that can change at any time; "Test" shows whether one still works. Pages that load their jobs with JavaScript or block programs cannot be read as own source. LinkedIn is read through its public guest pages without login; this is not an official interface and may break or conflict with LinkedIn's terms of use. You can switch it off under job search settings.
-- Windows is untested so far. The board is developed and used on Linux; the code takes Windows into account (paths, `application-board.cmd`, Thunderbird and LibreOffice locations), and the automatic tests run on Windows too, but nobody has used it there for real yet. Please report problems as an issue.
-- There is no real installer: a release is a zip with the start script, and Python 3 has to be installed. `install.py` only adds a shortcut.
+- Windows and macOS have had little real use so far. The board is developed and used on Linux. The automatic tests also run on Windows, and every installer is built and started once on its system, but please report problems as an issue.
+- The installers are not signed with a paid certificate, so Windows and macOS warn on the first start (see [setup.md](setup.md)). LibreOffice is not included.
+- On macOS and with the AppImage the board cannot update itself; it opens the download page. The AppImage is for x86_64 and does not add itself to the app menu.
 - The mail search and matching see the last 12 months of each Thunderbird folder (at most 1 GB per folder on the first read). The index is kept in `mailindex.json.gz` in the config folder, so a restart does not read the folders again.
+- Penguin Mail keeps only some mails on disk (the last 30 days plus the inbox, older ones as headers only when it synced them), so the search and matching see only those; a mail added to a log is rebuilt from its stored text. Penguin Mail cannot take attachments from another program: "Open in Penguin Mail" opens the mail without the PDFs, and you attach them by hand ("Show PDFs in folder"). Automatic prefers Thunderbird when it is set up.
+- Outlook: only the classic Outlook for Windows, and its mails are read only while it is open (the newest 3000 per folder of the last 12 months). The new Outlook for Windows gives other programs no access; choose Outlook.com or Outlook 365 (Web) for drafts. Without an up-to-date virus scanner, Outlook may ask before it lets the board read.
+- Apple Mail: macOS lets the board read the mails only with Full Disk Access (System Settings → Privacy & Security), and asks once before the board may open a draft.
+- Evolution: only mails it keeps on disk are found: those you opened, or whole folders when the account is copied for offline use. The Flatpak opens drafts without attachments.
+- Outlook, Apple Mail and Evolution are written from their documentation and tested with made-up mail stores, not yet with the real programs.
+- Gmail, Outlook on the web and Yahoo Mail: only a draft in the browser, without attachments. To see those mails in the board, add the account to a mail program.
 - The fact check without AI looks at numbers and names only; an invented fact written in plain words needs the optional AI check.

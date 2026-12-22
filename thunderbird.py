@@ -21,6 +21,7 @@ from email.header import decode_header, make_header
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 
+ATTACHES = True
 CHUNK = 64 * 1024 * 1024  # folders are read backwards in chunks until the mails are older than DAYS
 CAP = 1024 * 1024 * 1024  # ponytail: at most 1 GB per folder on the first read (attachments make Sent folders huge)
 DAYS = 365
@@ -224,10 +225,13 @@ def index(prof=None):
         INDEX.update(current)
         if changed:
             _save()
-        everything, seen = [], set()
-        for entry in INDEX.values():
-            everything += entry["mails"]
-    out = []
+        everything = [m for entry in INDEX.values() for m in entry["mails"]]
+    return merge(everything)
+
+
+def merge(everything):
+    """Newest first, each Message-ID once (also across mail programs)."""
+    out, seen = [], set()
     for m in sorted(everything, key=lambda m: m["ts"], reverse=True):
         key = m["mid"] or f"{m['ts']}{m['subject']}"
         if key not in seen:
@@ -236,11 +240,11 @@ def index(prof=None):
     return out
 
 
-def search(q="", limit=50, prof=None):
+def search(q="", limit=50, prof=None, mails=None):
     """Without a query the newest mails, otherwise all mails containing every word (accents and case ignored)
-    in subject, sender, recipient or text. Returns (hits, total)."""
+    in subject, sender, recipient or text. Searches `mails` when given, else this index. Returns (hits, total)."""
     words = _fold(q).split()
-    hits = [m for m in index(prof) if all(w in m["search"] for w in words)]
+    hits = [m for m in (index(prof) if mails is None else mails) if all(w in m["search"] for w in words)]
     return [{k: m[k] for k in ("token", "date", "time", "folder", "from", "subject")} for m in hits[:limit]], len(hits)
 
 

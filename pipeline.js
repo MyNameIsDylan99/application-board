@@ -34,6 +34,18 @@ async function checkPosting(path) {
   if (dossier?.path === path) renderDossier();
   if (typeof cur !== "undefined" && cur?.path === path) header();
 }
+const TYPE_ICON = {mail_in: "mail", mail_out: "send", appointment: "cal", deadline: "flag", note: "note", status: "pipe"};
+const icon = id => `<svg aria-hidden="true"><use href="#i-${id}"/></svg>`;
+const relDay = iso => new Intl.RelativeTimeFormat(S.lang, {numeric: "auto"}).format(-daysSince(iso), "day");  // "today", "in 5 days"
+const dayText = (iso, o) => new Date(iso + "T00:00").toLocaleDateString(S.lang, o);
+const dateTile = iso => `<span class="dtile${iso === todayIso() ? " today" : ""}"><b>${+iso.slice(8)}</b><small>${esc(dayText(iso, {month: "short"}))}</small></span>`;
+const typePill = type => `<span class="type t-${type}">${icon(TYPE_ICON[type])}${t(typeKey(type))}</span>`;
+// a row of "Next" and the agenda: the whole row can be clicked, the company is the button for the keyboard
+const listRow = (attr, lead, company, text, side = "", btn = "") => `<div class="prow" ${attr}>${lead}<div class="pbody"><button type="button" class="rowlink">${esc(company)}</button>` +
+  `<span>${esc(text || "")}</span></div>${side ? `<div class="pside">${side}</div>` : ""}${btn}</div>`;
+const dateRow = e => listRow(`data-path="${esc(e.path)}" data-date="${e.date}"`, dateTile(e.date), e.company, e.title,
+  typePill(e.type) + `<small>${esc(dayText(e.date, {weekday: "short"}))}${e.time ? " " + e.time : ""} · ${esc(relDay(e.date))}</small>`);
+const blank = (ic, text, btn = "") => `<div class="blank">${icon(ic)}<p>${text}</p>${btn}</div>`;
 const typeKey = type => "pt_" + type.toLowerCase().replace(" ", "_");
 
 async function loadPipe() {
@@ -48,11 +60,12 @@ async function loadPipe() {
 }
 
 function renderPipe() {
-  $("#pCount").textContent = `${pitems.length} ${t(pitems.length === 1 ? "p_count_1" : "p_count")}`;
+  const live = pitems.filter(i => i.phase !== "rejected").length;
+  $("#pCount").textContent = `${live} ${t(live === 1 ? "p_count_1" : "p_count")}`;
   $("#pempty").hidden = pitems.length > 0 || pview === "next";
   $("#pboard").hidden = pview !== "board" || !pitems.length; $("#pagenda").hidden = pview !== "agenda" || !pitems.length;
   $("#pstats").hidden = pview !== "stats" || !pitems.length; $("#pnext").hidden = pview !== "next";
-  for (const b of $$("#pseg button")) b.classList.toggle("on", b.dataset.pv === pview);
+  for (const b of $$("#pseg button")) { b.classList.toggle("on", b.dataset.pv === pview); b.ariaPressed = b.dataset.pv === pview; }
   ({next: renderNext, board: renderPBoard, agenda: renderAgenda, stats: renderStats}[pview] || renderNext)();
 }
 
@@ -61,7 +74,7 @@ function pChips(it) {
   return (it.score ? `<i class="score ${it.note || ""}">${it.score}/10</i>` : "") +
     (it.mails?.length ? `<i class="run" title="${t("mm_chip")}">✉ ${it.mails.length}${mailPhase(it) ? " · " + t("ph_" + mailPhase(it)) + "?" : ""}</i>` : "") +
     (it.next ? `<i class="run" title="${esc(it.next.title)}">${t(typeKey(it.next.type))} ${shortDate(it.next.date)}${it.next.time ? " " + it.next.time : ""}</i>` : "") +
-    (stale >= STALE_DAYS && ["sent", "replied"].includes(it.phase) ? `<i class="fb" title="${t("p_stale_hint")}">${stale} ${t("p_stale")}</i>` : "");
+    (stale >= STALE_DAYS && ["sent", "replied"].includes(it.phase) ? `<i class="fb" title="${t("p_stale_hint")}">${stale} ${t("p_stale")}</i>` : it.last ? `<small class="ago">${esc(relDay(it.last))}</small>` : "");
 }
 
 // the furthest phase the new mails of an application suggest, when it is further than the current one
@@ -74,12 +87,14 @@ function renderPBoard() {
     const g = pitems.filter(i => i.phase === ph).sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
     const col = document.createElement("div");
     col.className = "bcol"; col.dataset.phase = ph;
-    col.innerHTML = `<h2>${t("ph_" + ph)}<span>${g.length}</span></h2>`;
+    col.innerHTML = `<h2>${t("ph_" + ph)}<span>${g.length}</span></h2>` + (g.length ? "" : `<p class="coldrop">${t("p_drop_here")}</p>`);
     for (const it of g) {
       const d = document.createElement("div");
       d.className = "bcard" + (dossier?.path === it.path ? " sel" : "");
       d.innerHTML = `<b>${esc(it.company)}</b><small>${esc(it.title || "")}</small><div class="chips">${pChips(it)}</div>`;
+      d.tabIndex = 0; d.role = "button";
       d.onclick = () => openDossier(it.path);
+      d.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); d.click(); } };
       d.draggable = true;
       d.ondragstart = e => { e.dataTransfer.setData("text/plain", it.path); d.classList.add("dragging"); };
       d.ondragend = () => d.classList.remove("dragging");
@@ -90,6 +105,7 @@ function renderPBoard() {
     col.ondrop = e => { e.preventDefault(); col.classList.remove("over"); setPhase(e.dataTransfer.getData("text/plain"), ph); };
     bd.append(col);
   }
+  bd.querySelector(".bcard.sel")?.scrollIntoView({block: "nearest", inline: "nearest"});
 }
 
 function allDates() {
@@ -97,42 +113,74 @@ function allDates() {
     .sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
 }
 
+let calMonth = "", calTurned = false;  // "YYYY-MM" shown in the month sheet of the agenda; turned: chosen by the user
 function renderAgenda() {
   const el = $("#pagenda"), today = todayIso(), all = allDates();
   const upcoming = all.filter(e => e.date >= today), past = all.filter(e => e.date < today).reverse();
-  const row = e => `<div class="arow${e.date === today ? " today" : ""}" data-path="${esc(e.path)}"><span class="when">${fmtDate(e.date, e.time)}</span>` +
-    `<span class="type ${e.type === "deadline" ? "deadline" : ""}">${t(typeKey(e.type))}</span><b>${esc(e.company)}</b><span>${esc(e.title)}</span></div>`;
-  el.innerHTML = `<h3>${t("p_upcoming")}</h3>` + (upcoming.map(row).join("") || `<p class="muted">${t("p_no_dates")}</p>`) +
-    (past.length ? `<details><summary>${t("p_past")} (${past.length})</summary>${past.map(row).join("")}</details>` : "");
-  for (const r of el.querySelectorAll(".arow")) r.onclick = () => openDossier(r.dataset.path);
+  const months = Object.entries(Object.groupBy(upcoming, e => e.date.slice(0, 7)));
+  el.innerHTML = `<div class="aglist">` +
+    (months.map(([m, l]) => `<section class="pcard"><h3>${esc(dayText(m + "-01", {month: "long", year: "numeric"}))}<span>${l.length}</span></h3>${l.map(dateRow).join("")}</section>`).join("") ||
+      `<section class="pcard">${blank("cal", t("p_no_dates") + " " + t("p_dates_hint"))}</section>`) +
+    (past.length ? `<details class="pcard past"><summary>${t("p_past")} (${past.length})</summary>${past.map(dateRow).join("")}</details>` : "") + `</div>` +
+    `<section class="pcard cal" id="agCal"></section>`;
+  for (const r of el.querySelectorAll(".prow")) r.onclick = () => openDossier(r.dataset.path);
+  if (!calTurned) calMonth = (upcoming[0]?.date || today).slice(0, 7);
+  renderMonth(all);
+}
+function renderMonth(all) {
+  const box = $("#agCal"), [y, m] = calMonth.split("-").map(Number), pad = n => String(n).padStart(2, "0");
+  const lead = (new Date(y, m - 1, 1).getDay() + 6) % 7, days = new Date(y, m, 0).getDate();  // weeks start on Monday
+  const names = Array.from({length: 7}, (_, i) => dayText(`2024-01-0${i + 1}`, {weekday: "narrow"}));  // 1 January 2024 was a Monday
+  const cells = Array.from({length: days}, (_, i) => {
+    const iso = `${calMonth}-${pad(i + 1)}`, on = all.filter(e => e.date === iso), cls = iso === todayIso() ? " today" : "";
+    return on.length ? `<button type="button" class="day${cls}${on.some(e => e.type === "deadline") ? " dl" : ""}" data-day="${iso}" title="${esc(on.map(e => `${t(typeKey(e.type))}: ${e.company}`).join("\n"))}">${i + 1}</button>` : `<span class="day${cls}">${i + 1}</span>`;
+  });
+  box.innerHTML = `<div class="calhead"><button type="button" class="icon" data-step="-1" title="${t("p_month_prev")}">${icon("chev")}</button><b>${esc(dayText(calMonth + "-01", {month: "long", year: "numeric"}))}</b>` +
+    `<button type="button" class="icon" data-step="1" title="${t("p_month_next")}">${icon("chev")}</button></div>` +
+    `<div class="calgrid">${names.map(n => `<small>${esc(n)}</small>`).join("")}${"<i></i>".repeat(lead)}${cells.join("")}</div>` +
+    `<div class="legend"><span class="t-appointment">${t("pt_appointment")}</span><span class="t-deadline">${t("pt_deadline")}</span></div>`;
+  for (const b of box.querySelectorAll("[data-step]")) b.onclick = () => {
+    const d = new Date(y, m - 1 + +b.dataset.step, 1); calTurned = true; calMonth = `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
+    renderMonth(all); box.querySelector(`[data-step="${b.dataset.step}"]`).focus();
+  };
+  for (const b of box.querySelectorAll("[data-day]")) b.onclick = () => {
+    const rows = [...$$(`#pagenda .prow[data-date="${b.dataset.day}"]`)];
+    const past = rows[0].closest("details"); if (past) past.open = true;
+    for (const r of $$("#pagenda .prow.hit")) r.classList.remove("hit");
+    for (const r of rows) r.classList.add("hit");
+    rows[0].scrollIntoView({block: "nearest"});
+  };
 }
 
 // ---------- Next: what needs doing, from the pipeline and the letters ----------
 function renderNext() {
   const el = $("#pnext"), today = todayIso(), week = new Date(Date.now() + 7 * 864e5).toLocaleDateString("sv-SE");
   const letters = nextLetters.length ? nextLetters : typeof items !== "undefined" ? items : [];
-  const row = (attr, when, type, company, text, btn = "") => `<div class="arow" ${attr}><span class="when">${when}</span><span class="type">${type}</span>` +
-    `<b>${esc(company)}</b><span>${esc(text || "")}${btn}</span></div>`;
   const dp = p => `data-path="${esc(p)}"`, dl = p => `data-letter="${esc(p)}"`;
   const follow = pitems.filter(i => ["sent", "replied"].includes(i.phase) && !i.next && daysSince(i.last) >= STALE_DAYS);
+  const lead = (ic, n = "") => `<span class="lead">${icon(ic)}${n ? `<i>${n}</i>` : ""}</span>`;
+  const act = (cls, label, busy) => `<button type="button" class="${cls}" ${busy ? "disabled" : ""}>${icon("spark")}${t(label)}</button>`;
   const groups = [
-    [t("nx_mails"), pitems.filter(i => i.mails?.length).map(i => row(dp(i.path), `✉ ${i.mails.length}`, mailPhase(i) ? t("ph_" + mailPhase(i)) + "?" : t("mm_chip"), i.company, i.mails[0].subject))],
-    [t("nx_jobs"), latestRun ? [`<div class="arow" data-run="${esc(latestRun.name)}"><span class="when">${fmtDate(latestRun.name.match(/\d{4}-\d\d-\d\d/)?.[0] || "")}</span>` +
-      `<span class="type">${t("tab_jobs")}</span><b>${latestRun.jobs.filter(j => j.new).length} ${t("nx_jobs_new")}</b><span>${latestRun.jobs.length} ${t("nx_jobs_all")}</span></div>`] : []],
-    [t("nx_dates"), allDates().filter(e => e.date >= today && e.date <= week).map(e => row(dp(e.path), fmtDate(e.date, e.time), t(typeKey(e.type)), e.company, e.title))],
-    [t("nx_follow"), follow.map(i => row(dp(i.path), `${daysSince(i.last)} ${t("p_stale")}`, t("ph_" + i.phase), i.company, i.title,
-      ` <button class="nxfu" ${followRunning.has(i.path) ? "disabled" : ""}>${t("fu_btn")}</button>`))],
-    [t("nx_final"), letters.filter(i => i.status === "final").map(i => row(dl(i.path), i.since ? fmtDate(i.since) : "", t("st_final"), i.company, i.title,
-      ` <button class="nxam" ${appMailRunning.has(i.path) ? "disabled" : ""}>${t("am_btn")}</button>`))],
-    [t("nx_feedback"), letters.filter(i => i.status === "open" && (i.feedback || "").trim()).map(i => row(dl(i.path), "", t("st_open"), i.company, i.feedback.split("\n")[0].slice(0, 120)))],
-  ].filter(([, rows]) => rows.length);
-  el.innerHTML = groups.map(([h, rows]) => `<h3>${h} (${rows.length})</h3>${rows.join("")}`).join("") || `<p class="muted">${t("nx_none")}</p>`;
-  for (const r of el.querySelectorAll(".arow")) r.onclick = () => {
+    ["mail", t("nx_mails"), pitems.filter(i => i.mails?.length).map(i => listRow(dp(i.path), lead("mail", i.mails.length), i.company, i.mails[0].subject,
+      mailPhase(i) ? `<span class="type">${t("ph_" + mailPhase(i))}?</span>` : ""))],
+    ["cal", t("nx_dates"), allDates().filter(e => e.date >= today && e.date <= week).map(dateRow)],
+    ["send", t("nx_final"), letters.filter(i => i.status === "final").map(i => listRow(dl(i.path), lead("letters"), i.company, i.title,
+      i.since ? `<small>${esc(relDay(i.since))}</small>` : "", act("nxam", "am_btn", appMailRunning.has(i.path))))],
+    ["bell", t("nx_follow"), follow.map(i => listRow(dp(i.path), lead("bell"), i.company, i.title,
+      `<span class="type warn">${daysSince(i.last)} ${t("p_stale")}</span>`, act("nxfu", "fu_btn", followRunning.has(i.path))))],
+    ["sign", t("nx_feedback"), letters.filter(i => i.status === "open" && (i.feedback || "").trim()).map(i => listRow(dl(i.path), lead("sign"), i.company, i.feedback.trim().split("\n")[0].slice(0, 120)))],
+    ["jobs", t("nx_jobs"), latestRun ? [listRow(`data-run="${esc(latestRun.name)}"`, lead("jobs"), `${latestRun.jobs.filter(j => j.new).length} ${t("nx_jobs_new")}`,
+      `${latestRun.jobs.length} ${t("nx_jobs_all")}`, `<small>${esc(relDay(latestRun.name.match(/\d{4}-\d\d-\d\d/)?.[0] || today))}</small>`)] : []],
+  ].filter(([, , rows]) => rows.length);
+  el.innerHTML = groups.map(([ic, h, rows]) => `<section class="pcard"><h3>${icon(ic)}${h}<span>${rows.length}</span></h3>${rows.join("")}</section>`).join("") ||
+    `<section class="pcard">${blank("spark", t("nx_none"), `<button type="button" class="primary" id="nxJobs">${t("nx_go_jobs")}</button>`)}</section>`;
+  if ($("#nxJobs")) $("#nxJobs").onclick = () => setView("jobs");
+  for (const r of el.querySelectorAll(".prow")) r.onclick = () => {
     if (r.dataset.run) { setView("jobs"); openRun(r.dataset.run).catch(() => {}); }
     else if (r.dataset.path) openDossier(r.dataset.path); else { setView("letters"); open(r.dataset.letter).catch(() => {}); }
   };
-  for (const b of el.querySelectorAll(".nxam")) b.onclick = e => { e.stopPropagation(); b.disabled = true; startAppMail(b.closest(".arow").dataset.letter); };
-  for (const b of el.querySelectorAll(".nxfu")) b.onclick = e => { e.stopPropagation(); b.disabled = true; startFollowUp(b.closest(".arow").dataset.path); };
+  for (const b of el.querySelectorAll(".nxam")) b.onclick = e => { e.stopPropagation(); b.disabled = true; startAppMail(b.closest(".prow").dataset.letter); };
+  for (const b of el.querySelectorAll(".nxfu")) b.onclick = e => { e.stopPropagation(); b.disabled = true; startFollowUp(b.closest(".prow").dataset.path); };
 }
 
 // A mail can move the application on: offer the phase it suggests when that is further than the current one
@@ -189,27 +237,39 @@ const cleanTitle = s => String(s ?? "").replaceAll("·", "-").split(/\s+/).filte
 const inLog = (d, r) => d.events.some(e => e.date === r.date && e.time === r.time && cleanTitle(e.title) === cleanTitle(r.subject ?? r.title));
 const sortEvents = evs => evs.sort((a, b) => (b.date + b.time).localeCompare(a.date + a.time));  // like the server: newest first, stable
 
+const STEPS = ["sent", "replied", "interview", "offer"], ENDS = ["no_reply", "rejected"];
+function phaseSteps(phase) {
+  const at = STEPS.indexOf(phase), b = (p, cls) => `<button type="button" data-ph="${p}" class="${cls}${p === phase ? " on" : ""}" aria-pressed="${p === phase}">${t("ph_" + p)}</button>`;
+  return `<div id="aPhase" role="group" aria-label="${t("p_phase")}"><div class="steps">${STEPS.map((p, i) => b(p, "step" + (i < at ? " done" : ""))).join("")}</div>` +
+    `<div class="ends">${ENDS.map(p => b(p, "end")).join("")}</div></div>`;
+}
+
 function renderDossier() {
+  dossier.lang = S.lang;
   const {item: it, d} = dossier, f = it.files || {};
   const mails = (it.mails || []).filter(r => !inLog(d, r));  // the list can be older than the log (delete, then undo)
   const link = /^https?:\/\//.test(it.link || "") ? it.link : "";
   const ev = d.events.map((e, i) => {
-    const head = `<span class="when">${fmtDate(e.date, e.time)}</span><span class="type t-${e.type.replace(" ", "-")}">${t(typeKey(e.type))}</span>` +
-      `<b>${esc(e.title)}</b><button class="del" data-i="${i}" title="${t("pa_delete")}"><svg><use href="#i-close"/></svg></button>`;
+    const del = `<button class="del" data-i="${i}" title="${t("pa_delete")}">${icon("close")}</button>`;
+    const head = `<b>${esc(e.title || t(typeKey(e.type)))}</b><span class="when" title="${esc(relDay(e.date))}">${t(typeKey(e.type))} · ${fmtDate(e.date, e.time)}</span>`;
     // mails: only the header line, the text opens with a click on it
-    if (e.text && e.type.startsWith("mail")) return `<details class="ev"><summary class="evh">${head}</summary><pre>${esc(e.text)}</pre></details>`;
-    return `<div class="ev ${e.type === "status" ? "status" : ""}"><div class="evh">${head}</div>` +
-      (e.text ? (e.text.length > 400 ? `<details><summary>${esc(e.text.slice(0, 160))} …</summary><pre>${esc(e.text)}</pre></details>` : `<pre>${esc(e.text)}</pre>`) : "") + `</div>`;
+    const body = e.text && e.type.startsWith("mail") ? `<details class="ev"><summary class="evh"><span class="evt">${head}</span>${del}</summary><pre>${esc(e.text)}</pre></details>`
+      : `<div class="ev"><div class="evh"><span class="evt">${head}</span>${del}</div>` +
+        (e.text ? (e.text.length > 400 ? `<details><summary>${esc(e.text.slice(0, 160))} …</summary><pre>${esc(e.text)}</pre></details>` : `<pre>${esc(e.text)}</pre>`) : "") + `</div>`;
+    return `<li class="t-${e.type}${e.date > todayIso() ? " ahead-of" : ""}"><span class="evic">${icon(TYPE_ICON[e.type] || "note")}</span>${body}</li>`;
   }).join("");
-  const sec = (key, label, extra = "") => `<section class="asec${fold(key)}" data-key="${key}" data-fold="${key}"><div class="asech"><h3>${label}</h3>${extra}<button class="edit">${dossier.edit[key] ? t("p_done") : t("pa_edit")}</button></div>` +
+  const sec = (key, label, extra = "") => `<section class="asec${fold(key)}" data-key="${key}" data-fold="${key}"><div class="asech"><h3>${label}</h3>${extra}<button class="edit${dossier.edit[key] ? " primary" : ""}">${dossier.edit[key] ? t("p_done") : t("pa_edit")}</button></div>` +
     (dossier.edit[key] ? `<textarea rows="14">${esc(d[key])}</textarea>` : `<div class="md">${d[key] ? md(d[key]) : `<p class="muted">${t("p_empty_" + key)}</p>`}</div>`) + `</section>`;
   $("#dossier").innerHTML =
-    `<div class="ahead"><div><h2>${esc(it.company)}</h2><small>${esc(it.title || "")}</small>${mailAge(it)}</div>${it.score ? `<i class="score ${it.note || ""}">${it.score}/10</i>` : ""}<button class="x" title="${t("toast_close")}"><svg><use href="#i-close"/></svg></button></div>` +
-    `<div class="abar"><select id="aPhase">${PHASES.map(p => `<option value="${p}" ${p === it.phase ? "selected" : ""}>${t("ph_" + p)}</option>`).join("")}</select>` +
-    (link ? `<a class="btn" href="${esc(link)}" target="_blank" rel="noopener">${t("link")}</a><button id="aCheck" class="${checkClass(it.check)}" title="${esc(checkTitle(it.check))}">${checkLabel(it.check)}</button>` : "") +
-    (f.cl_pdf ? `<a class="btn" href="/file?path=${encodeURIComponent(f.cl_pdf)}" target="_blank" rel="noopener">${t("cl")}</a>` : "") +
-    `<button id="aLetter">${t("p_open_letter")}</button><button id="aIcs">${t("p_ics")}</button>` +
-    `<button id="aFollow" ${followRunning.has(dossier.path) ? "disabled" : ""}>${followRunning.has(dossier.path) ? t("fu_running") : t("fu_btn")}</button><button id="aArchive">${t("archive")}</button></div>` +
+    `<div class="ahead"><div><h2>${esc(it.company)}</h2><small>${esc(it.title || "")}</small></div>${it.score ? `<i class="score ${it.note || ""}">${it.score}/10</i>` : ""}<button class="x" title="${t("toast_close")}">${icon("close")}</button></div>` +
+    `<div class="pills">${mailAge(it)}${it.next ? `<span class="mailage next">${t(typeKey(it.next.type))} ${esc(relDay(it.next.date))}${it.next.time ? ", " + it.next.time : ""}</span>` : ""}` +
+    (link ? `<button id="aCheck" class="${checkClass(it.check)}" title="${esc(checkTitle(it.check))}">${checkLabel(it.check)}</button>` : "") + `</div>` + phaseSteps(it.phase) +
+    `<div class="abar"><button id="aLetter">${icon("letters")}${t("p_open_letter")}</button>` +
+    (link ? `<a class="btn" href="${esc(link)}" target="_blank" rel="noopener">${icon("link")}${t("link")}</a>` : "") +
+    `<button id="aFollow" ${followRunning.has(dossier.path) ? "disabled" : ""}>${icon("spark")}${followRunning.has(dossier.path) ? t("fu_running") : t("fu_btn")}</button>` +
+    `<div class="menu"><button type="button" class="menubtn icon" aria-expanded="false" title="${t("more")}">${icon("more")}</button><div class="menulist">` +
+    (f.cl_pdf ? `<a class="btn" href="/file?path=${encodeURIComponent(f.cl_pdf)}" target="_blank" rel="noopener"><span>${t("cl")} (PDF)</span>${icon("letters")}</a>` : "") +
+    `<button id="aIcs" ${it.dates.length ? "" : "disabled"}><span>${t("p_ics")}</span>${icon("cal")}</button><button id="aArchive"><span>${t("archive")}</span>${icon("archive")}</button></div></div></div>` +
     (mails.length ? `<section class="asec${fold("mails")}" data-fold="mails"><div class="asech"><h3>${t("mm_title")}</h3><span class="muted">${mails.length}</span></div>` +
       mails.map((r, i) => `<div class="tbrow"><span class="when">${fmtDate(r.date, r.time)}</span><div><b>${esc(r.subject || "")}</b>` +
         `<small>${esc(r.from)} · ${esc(r.folder)}${r.phase && r.phase !== "replied" ? " · " + t("ph_" + r.phase) : ""}</small></div><button data-mm="${i}">${t("pa_add")}</button></div>`).join("") + `</section>` : "") +
@@ -218,17 +278,17 @@ function renderDossier() {
     `<button id="tbCompany" type="button" title="${t("tb_company")}">${esc(shortCompany(it.company))}</button></div><div class="muted tbstate" id="tbState"></div><div id="tbList"></div></div>` +
     `<label id="qEml" class="dropzone" ${source !== "eml" ? "hidden" : ""}>${t("q_eml_drop")}<input type="file" accept=".eml,message/rfc822" hidden></label>` +
     `<form id="aForm" class="aform" ${source !== "manual" ? "hidden" : ""}>` +
-    `<select name="type">${TYPES.filter(x => x !== "status").map(x => `<option value="${x}">${t(typeKey(x))}</option>`).join("")}</select>` +
-    `<input type="date" name="date" value="${todayIso()}" required><input type="time" name="time"><input name="title" placeholder="${t("p_title_ph")}">` +
+    `<div class="types" role="radiogroup" aria-label="${t("p_evtype")}">${TYPES.filter(x => x !== "status").map((x, i) => `<label class="chip"><input type="radio" class="vh" name="type" value="${x}" ${i ? "" : "checked"}>${icon(TYPE_ICON[x])}${t(typeKey(x))}</label>`).join("")}</div>` +
+    `<input type="date" name="date" aria-label="${t("p_date")}" value="${todayIso()}" required><input type="time" name="time" aria-label="${t("p_time")}"><input name="title" placeholder="${t("p_title_ph")}">` +
     `<textarea name="text" rows="4" placeholder="${t("p_text_ph")}"></textarea>` +
     `<div class="arow2"><button class="primary">${t("pa_add")}</button></div></form></section>` +
-    `<section class="asec${fold("timeline")}" data-fold="timeline"><div class="asech"><h3>${t("p_timeline")}</h3><span class="muted">${d.events.length}</span></div><div class="evs">${ev || `<p class="muted">${t("p_no_events")}</p>`}</div></section>` +
-    sec("preparation", t("p_prep"), `<button id="aPrep" ${prepRunning.has(dossier.path) ? "disabled" : ""}>${prepRunning.has(dossier.path) ? t("p_prep_running") : t("p_prep_ai")}</button>`) +
+    `<section class="asec${fold("timeline")}" data-fold="timeline"><div class="asech"><h3>${t("p_timeline")}</h3><span class="muted">${d.events.length}</span></div>${ev ? `<ol class="evs">${ev}</ol>` : `<p class="muted">${t("p_no_events")}</p>`}</section>` +
+    sec("preparation", t("p_prep"), `<button id="aPrep" ${prepRunning.has(dossier.path) ? "disabled" : ""}>${icon("spark")}${prepRunning.has(dossier.path) ? t("p_prep_running") : t("p_prep_ai")}</button>`) +
     sec("notes", t("p_notes"));
 
   const A = $("#dossier");
   A.querySelector(".x").onclick = closeDossier;
-  $("#aPhase").onchange = e => setPhase(dossier.path, e.target.value);
+  for (const b of A.querySelectorAll("#aPhase button")) b.onclick = () => setPhase(dossier.path, b.dataset.ph);
   $("#aLetter").onclick = () => { const p = dossier.path; setView("letters"); open(p).catch(() => {}); };
   $("#aFollow").onclick = () => startFollowUp(dossier.path);
   $("#aArchive").onclick = async () => {
@@ -295,7 +355,7 @@ function setSource(q) {
   if (q === "tb") $("#tbQ").focus();
 }
 
-// Mails straight from Thunderbird: the server keeps an index in memory, so it searches on every key press
+// Mails straight from the mail program: the server keeps an index in memory, so it searches on every key press
 const shortCompany = f => f.replace(/&\s*Cie\.?|\((.*?)\)|\b(AG|GmbH|gmbh|SA|Sagl|Ltd|Inc|LLC|KG|Schweiz)\b\.?/g, " ").replace(/\s+/g, " ").trim();
 async function tbSearch() {
   const a = dossier, n = ++tbSeq;
@@ -305,7 +365,7 @@ async function tbSearch() {
   try { r = await api("/api/thunderbird?q=" + encodeURIComponent(a.tb.q.trim())); }
   catch (e) { r = {hits: [], missing: e.message}; }
   if (n !== tbSeq || dossier !== a) return;  // typed on meanwhile or another dossier
-  Object.assign(a.tb, {state: r.missing ? "missing" : "ok", hits: r.hits, total: r.total ?? r.hits.length, error: r.missing ? t("tb_missing") : ""});
+  Object.assign(a.tb, {state: r.missing ? "missing" : "ok", hits: r.hits, total: r.total ?? r.hits.length, error: r.missing ? t({access: "tb_access", closed: "tb_closed"}[r.missing] || "tb_missing") : ""});
   renderTb();
 }
 function renderTbState() {
@@ -376,7 +436,7 @@ async function startFollowUp(path) {
   followRunning.add(path); if (dossier?.path === path) renderDossier();
   const done = runningToast(t("fu_running"), "followup", path);
   const j = await waitJob("followup", path, 2000);
-  done(); followRunning.delete(path); if (dossier?.path === path) renderDossier();
+  done(); followRunning.delete(path); if (dossier?.path === path) renderDossier(); if (view === "pipeline" && pview === "next") renderPipe();
   if (j.state === "done") showFollowUp(path, j); else if (j.state !== "cancelled") msg(t("error") + (j.text || t("unknown")), true);
 }
 // Application mail: the e-mail to send a final application with, in the same sheet
@@ -398,14 +458,17 @@ function showFollowUp(path, j, application = false) {
   const mailto = () => `mailto:${encodeURIComponent($("#fuTo").value.trim())}?subject=${encodeURIComponent($("#fuSubject").value)}&body=${encodeURIComponent($("#fuBody").value)}`;
   $("#fuMail").href = mailto();
   for (const id of ["#fuTo", "#fuSubject", "#fuBody"]) $(id).oninput = () => { $("#fuMail").href = mailto(); };
-  $("#fuTb").hidden = !S.thunderbird;
-  $("#fuTb").textContent = t(application && j.attachments?.length ? "fu_tb_files" : "fu_tb");
+  $("#fuTb").hidden = !S.mailopen;
+  const app = k => t(k).replace("{app}", S.mailapp || "Thunderbird");
+  $("#fuTb").textContent = app(application && j.attachments?.length && S.mailattach ? "fu_tb_files" : "fu_tb");
   $("#fuTb").onclick = async () => {
     try {
       const r = await postJson("/api/compose", {path, to: $("#fuTo").value.trim(), subject: $("#fuSubject").value, body: $("#fuBody").value, attach: application});
-      msg(t("fu_tb_done") + (r.attached.length ? ` (${r.attached.join(", ")})` : ""));
+      msg(app("fu_tb_done") + (r.attached.length ? ` (${r.attached.join(", ")})` : "") + (r.unattached?.length ? `. ${t("fu_tb_attach")}: ${r.unattached.join(", ")}` : ""));
     } catch (e) { msg(t("error") + e.message, true); }
   };
+  $("#fuFolder").hidden = !(application && j.attachments?.length);
+  $("#fuFolder").onclick = () => postJson("/api/folder", {path}).catch(e => msg(t("error") + e.message, true));
   $("#fuCopy").onclick = () => navigator.clipboard.writeText(`${$("#fuSubject").value}\n\n${$("#fuBody").value}`).then(() => msg(t("copied")), e => msg(t("error") + e.message, true));
   $("#fuNote").onclick = async () => {
     if (dossier?.path !== path) await openDossier(path);
@@ -424,15 +487,21 @@ function renderStats() {
   const offer = all.filter(i => i.phase === "offer"), rejected = all.filter(i => i.phase === "rejected");
   const days = all.filter(i => i.first_reply && i.since).map(i => daysSince(i.since) - daysSince(i.first_reply)).filter(d => d >= 0).sort((a, b) => a - b);
   const median = days.length ? days[Math.floor(days.length / 2)] : null;
-  const pct = k => Math.round(k / n * 100) + " %";
-  const tile = (v, label) => `<div class="stat"><b>${v}</b><span>${label}</span></div>`;
-  const bar = (label, k) => `<span>${label}</span><i style="width:${k ? Math.max(1, k / n * 100) : 0}%"></i><span>${k}</span>`;
+  const pct = (k, of = n) => (of ? Math.round(k / of * 100) : 0) + " %";
+  const tile = (v, label, sub = "") => `<div class="pcard stat"><span>${label}</span><b>${v}</b><small>${sub}</small></div>`;
+  const of = k => t("st_of").replace("{k}", k).replace("{n}", n);
+  const bar = (k, all) => `<span class="track"><i style="width:${all ? k / all * 100 : 0}%"></i></span>`;
+  const step = (label, k) => `<span>${label}</span>${bar(k, n)}<b>${k}</b><small>${pct(k)}</small>`;
+  const phases = PHASES.map(p => [p, all.filter(i => i.phase === p).length]).filter(([, k]) => k);
   const notes = ["A", "B", "C", ""].map(g => [g, all.filter(i => (i.note || "") === g)]).filter(([, l]) => l.length);
-  el.innerHTML = `<div class="stgrid">${tile(n, t("st_sent"))}${tile(pct(replied.length), t("st_replied"))}${tile(pct(interview.length), t("st_interview"))}` +
+  const cell = (l, set) => { const k = l.filter(i => set.includes(i)).length; return `<td><div class="cellbar">${bar(k, l.length)}<span>${k}</span></div></td>`; };
+  el.innerHTML = `<div class="stgrid">${tile(n, t("st_sent"))}${tile(pct(replied.length), t("st_replied"), of(replied.length))}${tile(pct(interview.length), t("st_interview"), of(interview.length))}` +
     `${tile(offer.length, t("st_offer"))}${tile(rejected.length, t("st_rejected"))}${tile(median ?? "–", t("st_reply_days"))}</div>` +
-    `<h3>${t("st_funnel")}</h3><div class="funnel">${bar(t("st_sent"), n)}${bar(t("st_replied"), replied.length)}${bar(t("st_interview"), interview.length)}${bar(t("st_offer"), offer.length)}</div>` +
-    `<h3>${t("st_by_note")}</h3><table class="sttab"><tr><th>${t("st_note")}</th><th>${t("st_sent")}</th><th>${t("st_replied")}</th><th>${t("st_interview")}</th></tr>` +
-    notes.map(([g, l]) => `<tr><td>${g || t("st_no_note")}</td><td>${l.length}</td><td>${l.filter(i => replied.includes(i)).length}</td><td>${l.filter(i => interview.includes(i)).length}</td></tr>`).join("") + `</table>`;
+    `<section class="pcard pad"><h3>${t("st_now")}</h3><div class="stack">${phases.map(([p, k]) => `<i data-phase="${p}" style="flex-grow:${k}" title="${t("ph_" + p)}: ${k}"></i>`).join("")}</div>` +
+    `<div class="legend">${phases.map(([p, k]) => `<span data-phase="${p}">${t("ph_" + p)} <b>${k}</b></span>`).join("")}</div></section>` +
+    `<div class="stcols"><section class="pcard pad"><h3>${t("st_funnel")}</h3><div class="funnel">${step(t("st_sent"), n)}${step(t("st_replied"), replied.length)}${step(t("st_interview"), interview.length)}${step(t("st_offer"), offer.length)}</div></section>` +
+    `<section class="pcard pad"><h3>${t("st_by_note")}</h3><table class="sttab"><thead><tr><th>${t("st_note")}</th><th>${t("st_sent")}</th><th>${t("st_replied")}</th><th>${t("st_interview")}</th></tr></thead><tbody>` +
+    notes.map(([g, l]) => `<tr><td>${g ? `<i class="score ${g}">${g}</i>` : t("st_no_note")}</td><td>${l.length}</td>${cell(l, replied)}${cell(l, interview)}</tr>`).join("") + `</tbody></table></section></div>`;
 }
 
 // ---------- Reminders: browser notifications for today's and tomorrow's dates while the board is open ----------
@@ -464,6 +533,20 @@ function icsDownload(path, upcoming) {
   location.href = "/calendar.ics?download=1" + (path ? "&path=" + encodeURIComponent(path) : "") + (upcoming ? "&upcoming=1" : "");
 }
 // ---------- Wiring ----------
+// the menus of this view (calendar, dossier); true when one was open
+function closeMenu() {
+  const m = $("#pipe .menu.open");
+  if (!m) return false;
+  m.classList.remove("open"); m.firstElementChild.ariaExpanded = "false";
+  if (m.contains(document.activeElement)) m.firstElementChild.focus();
+  return true;
+}
+document.addEventListener("click", e => {
+  const b = e.target.closest("#pipe .menubtn"), was = b?.parentElement.classList.contains("open");
+  closeMenu();
+  if (b && !was) { b.parentElement.classList.add("open"); b.ariaExpanded = "true"; }
+});
+$("#pipe").addEventListener("keydown", e => { if (e.key === "Escape" && closeMenu()) e.stopPropagation(); });
 for (const b of $$("#pseg button")) b.onclick = () => { pview = b.dataset.pv; renderPipe(); };
 $("#pIcsAll").onclick = () => icsDownload("", true);
 // a calendar app on this computer can subscribe to the board's calendar and stays up to date while the board runs

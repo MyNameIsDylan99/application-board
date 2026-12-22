@@ -36,14 +36,14 @@ LABELS = {
     "de": {"grades": {"A": "A, passt direkt", "B": "B, lohnt einen Blick", "C": "C, Grenzfaelle", "?": "?, nicht bewertet"}, "at": " bei ", "new": "`NEU`",
            "applied": "SCHON BEWORBEN", "title": "Stellensuche", "fields": "Suchfelder", "regions": "Regionen", "sources": "Quellen",
            "result": "Ergebnis", "link": "Link", "score": "Wertung", "workload": "Pensum, Start", "pros": "Dafuer", "gaps": "Luecken",
-           "hint": "Hinweis", "also": "Auch auf", "rejected": "Aussortiert", "unverifiable": "Nicht pruefbar", "folder": "Ordner", "unknown_place": "Ort unbekannt",
+           "hint": "Hinweis", "pay": "Lohn", "pay_out": "Lohn {p} ausserhalb der Lohnspanne", "also": "Auch auf", "rejected": "Aussortiert", "unverifiable": "Nicht pruefbar", "folder": "Ordner", "unknown_place": "Ort unbekannt",
            "no_gap": "keine wesentliche", "deadline": "Frist laut Portal", "radius": "Umkreis rund {km} km", "remote": ", sowie Remote",
            "none": "keine", "via": "eingebaute Suche des Boards, Bewertung per {p}", "provider": "KI-Anbieter",
            "count": "{n} Stellen", "new_since": ", davon {n} neu seit dem Lauf vom {d}", "first": " (erster Lauf, alle neu)"},
     "en": {"grades": {"A": "A, direct fit", "B": "B, worth a look", "C": "C, borderline", "?": "?, not rated"}, "at": " at ", "new": "`NEW`",
            "applied": "ALREADY APPLIED", "title": "Job search", "fields": "Fields", "regions": "Regions", "sources": "Sources",
            "result": "Result", "link": "Link", "score": "Score", "workload": "Workload, start", "pros": "Pros", "gaps": "Gaps",
-           "hint": "Note", "also": "Also on", "rejected": "Rejected", "unverifiable": "Not verifiable", "folder": "folder", "unknown_place": "place unknown",
+           "hint": "Note", "pay": "Pay", "pay_out": "pay {p} outside the wage range", "also": "Also on", "rejected": "Rejected", "unverifiable": "Not verifiable", "folder": "folder", "unknown_place": "place unknown",
            "no_gap": "none of note", "deadline": "deadline on the portal", "radius": "radius about {km} km", "remote": ", and remote",
            "none": "none", "via": "built-in search of the board, rated by {p}", "provider": "AI provider",
            "count": "{n} jobs", "new_since": ", {n} of them new since the run of {d}", "first": " (first run, all new)"},
@@ -51,7 +51,8 @@ LABELS = {
 # Field labels of a job entry (lower case, both languages) -> key in the API
 FIELD_KEYS = {"link": "link", "wertung": "score", "score": "score", "dafuer": "pros", "dafür": "pros", "pros": "pros",
               "luecken": "gaps", "lücken": "gaps", "gaps": "gaps", "hinweis": "hint", "note": "hint", "auch auf": "also", "also on": "also",
-              "pensum, start": "workload", "pensum": "workload", "workload, start": "workload", "workload": "workload"}
+              "pensum, start": "workload", "pensum": "workload", "workload, start": "workload", "workload": "workload", "lohn": "pay", "pay": "pay"}
+WAGE_TOP = 250000  # the right end of the slider: no upper limit
 SCORE_RANGE = {"A": (8, 10), "B": (5, 7), "C": (1, 4)}
 
 
@@ -79,7 +80,8 @@ def default_config(root):
     return {"fields": fields, "places": places, "centers": [], "radius_km": 60, "remote": True, "max_age_days": 30, "target_min": 15, "target_max": 25,
             "sources": {"jobs_ch": True, "linkedin": True}, "custom_sources": [], "pages": 1, "linkedin_places": ["Schweiz"], "remote_places": [], "cantons": [], "exclude": [],
             "scale": scale, "provider": "", "model": "", "effort": "", "hidden": [], "max_details": MAX_DETAILS,
-            "companies": [], "auto": False, "auto_hour": 8}
+            "companies": [], "auto": False, "auto_hour": 8,
+            "wage": False, "wage_min": 80000, "wage_max": WAGE_TOP}
 
 
 def load_config(root):
@@ -97,6 +99,10 @@ def check_config(cfg):
     cfg["sources"] = {k: bool(v) for k, v in cfg["sources"].items() if k in sources.BY_ID}
     cfg["pages"] = min(sources.MAX_PAGES, max(1, int(cfg.get("pages") or 1)))
     cfg["cantons"] = sorted({c.strip().upper() for c in cfg.get("cantons") or [] if c.strip().upper() in CANTONS})
+    if "wage" in cfg:  # CHF per year for full time
+        cfg["wage"] = bool(cfg["wage"])
+        cfg["wage_min"] = max(0, int(cfg.get("wage_min") or 0))
+        cfg["wage_max"] = max(cfg["wage_min"], int(cfg.get("wage_max") or WAGE_TOP))
     cfg["companies"] = [sources.company_line(x) for x in cfg.get("companies") or [] if x.strip()]
     cfg["model"] = str(cfg.get("model") or "").strip()
     if cfg["model"].startswith("-") or " " in cfg["model"]:
@@ -269,18 +275,49 @@ def exclusion_hit(c, cfg):
     return ""
 
 
+def pay_range(v):
+    """[low, high] in CHF per year from the AI's answer, None when the posting states no pay (or the numbers make no sense)."""
+    try:
+        lo, hi = sorted(round(float(x)) for x in v)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return [lo, hi] if 10000 <= lo and hi <= 2000000 else None
+
+
+def pay_text(pay):
+    return "CHF " + " – ".join(f"{x:,}".replace(",", "'") for x in dict.fromkeys(pay))
+
+
+def pay_parse(s):
+    """The pay line of a result file -> [low, high]."""
+    n = re.findall(r"\d[\d']*", s or "")
+    return pay_range([x.replace("'", "") for x in (n * 2 if len(n) == 1 else n)])
+
+
+def wage_ok(pay, cfg):
+    """Does the stated pay overlap the wanted range? Most postings state none: those stay in."""
+    if not cfg.get("wage") or not pay:
+        return True
+    return pay[1] >= cfg["wage_min"] and (cfg["wage_max"] >= WAGE_TOP or pay[0] <= cfg["wage_max"])
+
+
+def wage_text(cfg):
+    return f"CHF {cfg['wage_min']:,}".replace(",", "'") + ("+" if cfg["wage_max"] >= WAGE_TOP else f" – {cfg['wage_max']:,}".replace(",", "'"))
+
+
 # ---------- Rating ----------
 
 RATING_PROMPT = """You rate a job posting for {person}. Below are the search profile with exclusion criteria, the grading scale and the posting.
 
 Answer only with one JSON object of this form, with no text before or after:
-{{"note": "A|B|C|X", "score": 1-10, "pros": "...", "gaps": "...", "hint": "...", "reason_rejected": "..."}}
+{{"note": "A|B|C|X", "score": 1-10, "pros": "...", "gaps": "...", "hint": "...", "reason_rejected": "...", "pay": null}}
 
 - note X means: an exclusion criterion clearly applies; then give reason_rejected in half a sentence.
 - score: whole number 1 to 10 matching the note (A 8 to 10, B 5 to 7, C 1 to 4); irrelevant for X.
 - pros: the concrete requirement from the posting plus the evidence from the profile in the same sentence.
 - gaps: what is missing, named instead of talked away; "{no_gap}" if nothing is missing.
 - hint: optional (time zone, deadline, age of the posting), otherwise empty.
+- pay: only when the posting itself states the pay: [lowest, highest] as whole numbers in CHF per year, gross, for full time (100 %). Convert: monthly pay times 13 if the posting mentions a 13th salary, otherwise times 12; hourly pay times 2100; part-time pay up to 100 %; other currencies roughly. One number: give it twice. Never estimate: null when no pay is stated. Pay does not change the note.
 - Commuting distance: about {radius} km around {centers}, remote {remote}.
 - Write pros, gaps, hint and reason_rejected in {language}.
 {rules}{choices}
@@ -343,7 +380,8 @@ def rate(provider, cfg, profile, c, text, cwd, prof=None, lang="de", earlier_cho
             except (TypeError, ValueError):
                 score = sum(w) // 2
             return {"note": note, "score": score, "pros": str(j.get("pros", "")).strip(), "gaps": str(j.get("gaps", "")).strip(),
-                    "hint": str(j.get("hint", "") or "").strip(), "reason": str(j.get("reason_rejected", "") or "").strip()}
+                    "hint": str(j.get("hint", "") or "").strip(), "reason": str(j.get("reason_rejected", "") or "").strip(),
+                    "pay": pay_range(j.get("pay"))}
         except (ValueError, json.JSONDecodeError, AttributeError) as e:
             error = f"unreadable answer ({e}): {out[:120]!r}"
     raise ValueError(error)
@@ -389,7 +427,8 @@ def constraints(cfg):
     names = [x["name"] for x in sources.active(cfg)]
     return (f"Fields: {', '.join(fields)}. Regions: {', '.join(cfg['places'][:8])} (radius about {cfg['radius_km']} km), "
             f"remote {'yes' if cfg['remote'] else 'no'}. Freshness: {cfg['max_age_days']} days. Target: {cfg['target_min']} to {cfg['target_max']} jobs. "
-            f"Sources: {', '.join(names)}. Excluded in the title: {', '.join(cfg['exclude'])}.")
+            f"Sources: {', '.join(names)}. Excluded in the title: {', '.join(cfg['exclude'])}."
+            + (f" Pay: {wage_text(cfg)} per year for full time; leave out jobs that state pay outside this range, keep jobs that state none." if cfg.get("wage") else ""))
 
 
 def _run_claude(root):
@@ -415,7 +454,7 @@ def earlier_ratings(root):
         for j in jobs:
             if j.get("link") and j.get("score"):
                 out[job_history.normalize(j["link"])] = {"note": j["note"], "score": j["score"], "pros": j.get("pros", ""),
-                                                         "gaps": j.get("gaps", ""), "hint": j.get("hint", ""), "reason": ""}
+                                                         "gaps": j.get("gaps", ""), "hint": j.get("hint", ""), "reason": "", "pay": pay_parse(j.get("pay"))}
     return out
 
 
@@ -550,6 +589,10 @@ def _run(root, provider, lang="de"):
             rejected.append((c, b["reason"] or "exclusion criterion"))
             RUN["n"]["rejected"] += 1
             log(f"X {c['company']}, {c['title']}: {b['reason'][:60]}")
+        elif not wage_ok(b.get("pay"), cfg):
+            rejected.append((c, LABELS[lang]["pay_out"].format(p=pay_text(b["pay"]))))
+            RUN["n"]["rejected"] += 1
+            log(f"X {c['company']}, {c['title']}: {rejected[-1][1]}")
         else:
             c.update(b)
             c["new"] = c["norm"] not in known and not any(job_history.normalize(x["url"]) in known for x in c.get("also", []))
@@ -593,6 +636,7 @@ def write_run(root, cfg, rated, rejected, unverifiable, source_notes, known, lan
     out = [f"# {L['title']} {today}", "",
            f"**{L['fields']}:** {fields}",
            f"**{L['regions']}:** {', '.join(cfg['places'][:8])}, {L['radius'].format(km=cfg['radius_km'])}" + (L["remote"] if cfg.get("remote") else ""),
+           *([f"**{L['pay']}:** {wage_text(cfg)}"] if cfg.get("wage") else []),
            f"**{L['sources']}:** {'; '.join(source_notes) or L['none']} ({L['via'].format(p=cfg.get('provider') or L['provider'])})",
            f"**{L['result']}:** {L['count'].format(n=len(rated))}" + (L["new_since"].format(n=len(new), d=old[-1]) if old and known else L["first"]),
            ""]
@@ -609,6 +653,8 @@ def write_run(root, cfg, rated, rejected, unverifiable, source_notes, known, lan
                 out.append(f"- **{L['score']}:** {c['score']}/10")
             if c.get("deadline"):
                 out.append(f"- **{L['workload']}:** {L['deadline']} {c['deadline']}")
+            if c.get("pay"):
+                out.append(f"- **{L['pay']}:** {pay_text(c['pay'])}")
             if c["note"] != "?":
                 out.append(f"- **{L['pros']}:** {c['pros']}")
                 out.append(f"- **{L['gaps']}:** {c['gaps'] or L['no_gap']}")
@@ -807,6 +853,11 @@ if __name__ == "__main__":  # self-test without network: parser and writer again
     rem = lambda place, *where: region_ok({"place": place}, {"remote": True, "places": ["ZH"], "remote_places": list(where)})
     assert rem("Remote (USA)") and not rem("Remote (USA)", "Europe") and rem("Remote (Europe, UK)", "Europe") and rem("Remote", "Europe") and rem("Anywhere", "Europe") and rem("Remote (Zurich ZH)", "Europe")
     assert region_ok({"kind": "feed", "place": ""}, {"places": ["ZH"]}) and not region_ok({"kind": "jobs", "place": ""}, {"places": ["ZH"]})
+    assert pay_range(["90000", 80000]) == [80000, 90000] and pay_range(None) is pay_range([30, 40]) is pay_range("x") is pay_range([80000]) is None
+    assert all(pay_parse(pay_text(x)) == x for x in ([80000, 120000], [95000, 95000])) and pay_parse("") is None
+    w = {"wage": True, "wage_min": 80000, "wage_max": 120000}
+    assert [wage_ok(x, w) for x in (None, [60000, 80000], [120000, 150000], [60000, 79999], [120001, 150000])] == [True, True, True, False, False]
+    assert wage_ok([300000, 400000], {**w, "wage_max": WAGE_TOP}) and wage_ok([1, 2], {**w, "wage": False})
     order = fair_order([{"source": "a", "title": "x1"}, {"source": "a", "title": "x2"}, {"source": "a", "title": "Dev 3"}, {"source": "b", "title": "x4"}], ["Dev"])
     assert [c["title"] for c in order] == ["Dev 3", "x1", "x4", "x2"], order
     cc = check_config({"sources": {"jobs_ch": 1, "nope": True}, "pages": 99, "companies": ["https://jobs.lever.co/acme Acme", " "],
@@ -836,13 +887,14 @@ if __name__ == "__main__":  # self-test without network: parser and writer again
         assert (raw["orte"], raw["automatisch"]) == (["Bern"], True) if german else (raw["places"], raw["auto"]) == (["Bern"], True), raw
         assert ("eigene_quellen" in raw) == german and load_config(root)["custom_sources"] == [own] and load_config(root)["remote_places"] == ["Europe"], raw
         assert load_config(root)["places"] == ["Bern"]
-        cfg = {"fields": [{"name": "Games", "on": True}], "places": ["Zuerich"], "radius_km": 30, "remote": True, "provider": ""}
+        cfg = {"fields": [{"name": "Games", "on": True}], "places": ["Zuerich"], "radius_km": 30, "remote": True, "provider": "", "wage": True, "wage_min": 80000, "wage_max": 120000}
         job = {"title": "Unity Dev", "company": "Studio AG", "place": "Zuerich", "url": "https://jobs.example/1", "note": "B", "score": 6,
-               "pros": "Unity", "gaps": "", "hint": "", "new": True, "applied": "Studio AG",
+               "pros": "Unity", "gaps": "", "hint": "", "new": True, "applied": "Studio AG", "pay": [85000, 95000],
                "also": [{"url": "https://www.linkedin.com/jobs/view/123", "source": "LinkedIn"}]}
         rel = write_run(root, cfg, [job], [], [], ["test"], {"https://old"}, lang)
         back = parse_run((root / rel).read_text("utf-8"))["jobs"][0]
         assert (back["title"], back["company"], back["score"], back["new"], back["applied"], back["note"]) == ("Unity Dev", "Studio AG", 6, True, True, "B"), (lang, back)
+        assert earlier_ratings(root)[job_history.normalize(job["url"])]["pay"] == [85000, 95000], back
         assert back["also"] == "https://www.linkedin.com/jobs/view/123 (LinkedIn)", back
         assert rel.startswith(lay.rel("search") + "/" + lay.run + "_") and runs(root)[0]["rel"] == rel, rel
         assert len(lay.history.read_text("utf-8").splitlines()) == 2  # both links count as known

@@ -14,6 +14,7 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import storage
 
@@ -26,6 +27,7 @@ TYPES = ("claude-code", "anthropic", "openai-compatible", "gemini", "cli")
 DEFAULT_BASE = {"anthropic": "https://api.anthropic.com", "gemini": "https://generativelanguage.googleapis.com",
                 "openai-compatible": "https://api.openai.com/v1"}
 UA = "Application-Board/1.0"
+THINKING = 8000  # OpenAI and Gemini count hidden thinking against the output limit: extra room, or a short answer comes back empty
 
 
 class AIError(Exception):
@@ -167,7 +169,8 @@ def usage(months=6, by="month"):
 # ---------- HTTP ----------
 
 def _http(url, body, headers, timeout):
-    req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST",
+    """POST body as JSON, or GET when body is None."""
+    req = urllib.request.Request(url, data=None if body is None else json.dumps(body).encode(), method="GET" if body is None else "POST",
                                  headers={"Content-Type": "application/json", "User-Agent": UA, **headers})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
@@ -205,7 +208,7 @@ def run_claude(prompt, cwd, model="", allowed=None, disallowed=None, timeout=900
     system: a plain completion instead of an agent: this system prompt replaces Claude Code's, and no tools, MCP servers,
     skills, project settings or CLAUDE.md files are loaded (about 55k tokens less per call; user settings such as the
     effort level stay)."""
-    cmd = ["claude", "-p", prompt, "--output-format", "json"]
+    cmd = [storage.tool("claude") or "claude", "-p", prompt, "--output-format", "json"]
     env = None
     if system is not None:
         cmd += ["--system-prompt", system, "--tools", "", "--strict-mcp-config", "--disable-slash-commands",
@@ -265,9 +268,9 @@ def complete(p, prompt, system="", max_tokens=None, temperature=None, timeout=30
             raise AIError(f"Exit {r.returncode}: {r.stderr.strip()[:1000]}")
         record(p)
         return r.stdout.strip()
-    key = resolve_key(p) if t != "openai-compatible" else (resolve_key(p) if p.get("key_ref") else "")
+    key = _key(p)
     if t == "anthropic":
-        body = {"model": p.get("model") or "claude-sonnet-5-5", "max_tokens": mt, "messages": [{"role": "user", "content": prompt}]}
+        body = {"model": p.get("model") or newest(p, "sonnet") or "claude-sonnet-5-5", "max_tokens": mt, "messages": [{"role": "user", "content": prompt}]}
         if system:
             body["system"] = system
         if temp is not None:
@@ -280,7 +283,11 @@ def complete(p, prompt, system="", max_tokens=None, temperature=None, timeout=30
         if not p.get("model"):
             raise AIError("No model given")
         msgs = ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": prompt}]
-        body = {"model": p["model"], "messages": msgs, "max_tokens": mt}
+        body = {"model": p["model"], "messages": msgs}
+        if urlsplit(_base(p)).hostname == "api.openai.com":  # its current models refuse max_tokens, most other servers only know that
+            body["max_completion_tokens"] = mt + THINKING
+        else:
+            body["max_tokens"] = mt
         if temp is not None:
             body["temperature"] = temp
         r = _http(_base(p) + "/chat/completions", body, {"Authorization": "Bearer " + key} if key else {}, timeout)
@@ -291,8 +298,8 @@ def complete(p, prompt, system="", max_tokens=None, temperature=None, timeout=30
         except (KeyError, IndexError, TypeError):
             raise AIError("Answer without choices[0].message.content")
     if t == "gemini":
-        model = p.get("model") or "gemini-2.5-flash"
-        body = {"contents": [{"role": "user", "parts": [{"text": prompt}]}], "generationConfig": {"maxOutputTokens": mt}}
+        model = p.get("model") or "gemini-3.8-flash"
+        body = {"contents": [{"role": "user", "parts": [{"text": prompt}]}], "generationConfig": {"maxOutputTokens": mt + THINKING}}
         if system:
             body["systemInstruction"] = {"parts": [{"text": system}]}
         if temp is not None:
@@ -307,9 +314,57 @@ def complete(p, prompt, system="", max_tokens=None, temperature=None, timeout=30
     raise AIError(f"Unknown type {t}")
 
 
+# ---------- Model lists ----------
+
+CLAUDE_ALIASES = ["opus", "sonnet", "haiku"]  # Claude Code resolves these to its newest model of each line
+_MODELS = {}  # (type, base, id, key_ref, typed key) -> (time, list)
+
+
+def _key(p):
+    """The API key: one typed into the form but not saved yet ("_key"), else the stored one (optional for openai-compatible)."""
+    if p.get("_key"):
+        return p["_key"]
+    return resolve_key(p) if p["type"] != "openai-compatible" or p.get("key_ref") else ""
+
+
+def models(p, fresh=False):
+    """Model ids the provider offers, newest first where it tells the date. Cached for an hour."""
+    t, base = p["type"], _base(p)
+    if t == "claude-code":
+        return list(CLAUDE_ALIASES)
+    if t == "cli":
+        return []
+    ck = (t, base, p.get("id", ""), p.get("key_ref", ""), p.get("_key", ""))  # memory only, never written
+    if not fresh and ck in _MODELS and time.time() - _MODELS[ck][0] < 3600:
+        return _MODELS[ck][1]
+    key = _key(p)
+    if t == "anthropic":
+        r = _http(base + "/v1/models?limit=1000", None, {"x-api-key": key, "anthropic-version": "2023-06-01"}, 20)
+        ids = [m["id"] for m in sorted(r.get("data", []), key=lambda m: m.get("created_at", ""), reverse=True)]
+    elif t == "openai-compatible":
+        r = _http(base + "/models", None, {"Authorization": "Bearer " + key} if key else {}, 20)
+        # shortcut: a server that gives no "created" keeps its own order, then the "newer model" hint may be off; compare version numbers if that bites
+        ids = [m["id"] for m in sorted(r.get("data", []), key=lambda m: m.get("created") or 0, reverse=True)]
+    else:  # gemini: only the models that write text
+        r = _http(base + "/v1beta/models?pageSize=1000", None, {"x-goog-api-key": key}, 20)
+        ids = [m["name"].removeprefix("models/") for m in r.get("models", []) if "generateContent" in m.get("supportedGenerationMethods", [])]
+    _MODELS[ck] = (time.time(), ids)
+    return ids
+
+
+def newest(p, line):
+    """The newest model id containing `line` (e.g. "sonnet"), or "" when the list cannot be fetched."""
+    try:
+        return next((m for m in models(p) if line in m), "")
+    except (AIError, KeyError, TypeError, ValueError):
+        return ""
+
+
 def test(p, cwd=None):
     t0 = time.time()
-    text = complete(p, "Answer only with the word OK.", max_tokens=50, timeout=90, cwd=cwd, disallowed=["Bash", "Write", "Edit"])
+    text = complete(p, "Answer only with the word OK.", max_tokens=2000, timeout=90, cwd=cwd, disallowed=["Bash", "Write", "Edit"])
+    if not text:
+        raise AIError("Empty answer")
     return {"ok": True, "text": text[:200], "ms": int((time.time() - t0) * 1000)}
 
 
@@ -340,6 +395,13 @@ if __name__ == "__main__":  # small self-test without network
     record({"_task": "rate", "name": "Cat"}, 10, 5, 0.01)
     assert usage()[0] | {"month": ""} == {"month": "", "task": "rate", "provider": "Cat", "n": 2, "in": 10, "out": 5, "cost": 0.01}, usage()
     assert len(usage(by="day")[0]["month"]) == 10 and usage(by="day")[0]["n"] == 2
+
+    sent = []
+    real_http, _http = _http, lambda url, body, headers, timeout: sent.append(body) or {"choices": [{"message": {"content": "OK"}}]}
+    for base in ("", "http://localhost:11434/v1"):
+        assert complete({"type": "openai-compatible", "model": "m", "base_url": base, "name": "T"}, "hi", max_tokens=10) == "OK"
+    assert "max_tokens" not in sent[0] and sent[0]["max_completion_tokens"] == 10 + THINKING and sent[1]["max_tokens"] == 10, sent
+    _http = real_http
 
     def slow():
         try:

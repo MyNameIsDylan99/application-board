@@ -66,7 +66,7 @@ _SEARCH = {"felder": "fields", "an": "on", "begriffe": "terms", "orte": "places"
            "frische_tage": "max_age_days", "ziel_min": "target_min", "ziel_max": "target_max", "quellen": "sources", "ausschluss": "exclude",
            "raster": "scale", "anbieter": "provider", "ausgeblendet": "hidden", "linkedin_orte": "linkedin_places", "firmen": "companies",
            "eigene_quellen": "custom_sources", "seiten": "pages", "remote_regionen": "remote_places", "kantone": "cantons",
-           "automatisch": "auto", "automatisch_stunde": "auto_hour"}
+           "automatisch": "auto", "automatisch_stunde": "auto_hour", "lohn_filter": "wage", "lohn_min": "wage_min", "lohn_max": "wage_max"}
 FILE_KEYS = {
     "profile_file": _PROFILE,
     "state": {"seit": "since", "antwort": "answer", "pruefung": "hints", "finalisiert": "finalized", "dateien": "files",

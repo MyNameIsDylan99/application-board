@@ -5,7 +5,7 @@ Thanks for helping. A few things keep the project easy to work on.
 ## Principles
 
 - **No build step, no dependencies.** The server uses the Python standard library only. The page uses plain
-  JavaScript; the few libraries (CodeMirror 5, marked, DOMPurify, fonts) are stored in `vendor/`. Please keep it so.
+  JavaScript (only the installers in `packaging/` are built); the few libraries (CodeMirror 5, marked, DOMPurify, fonts) are stored in `vendor/`. Please keep it so.
 - **Your data stays local.** The server only listens on `127.0.0.1`. Nothing may load from or send to the internet
   except the AI provider the user chose and the job portals of the job search.
 - **Stored formats do not change.** Folder names, file names and JSON keys in the data folder are German and stay
@@ -43,6 +43,7 @@ magick -delay 260 -loop 0 /tmp/shots/{letters,new,jobsearch,next,pipeline,statis
 
 | File | Task |
 |---|---|
+| `packaging/` | `build.py` builds the installer for the current system (`python3 packaging/build.py`), `windows.iss` is the Windows one. GitHub Actions builds all of them for a release, or by hand with the workflow "installers" |
 | `install.py` | Shortcut in the app menu (Linux), start menu and desktop (Windows) or on the desktop (macOS) |
 | `server.py` | HTTP server (standard library), route tables `GET`/`POST`, background jobs with cancel, security check and headers |
 | `storage.py` | Config folder, atomic writes, backups and versions, helper programs (LibreOffice, Poppler) |
@@ -58,6 +59,7 @@ magick -delay 260 -loop 0 /tmp/shots/{letters,new,jobsearch,next,pipeline,statis
 | `jobsearch.py` | Job search (prefilter, run), rating, result file, "still open?" check, drafting an application |
 | `pipeline.py`, `pipeline.js` | Pipeline, dossier, interview preparation |
 | `thunderbird.py` | Mail index from the local Thunderbird profile, read only |
+| `penguinmail.py` | Mail index from the local Penguin Mail store (SQLite), read only |
 | `learnings.py`, `learnings.js` | Feedback history and learnings |
 | `index.html`, `app.js`, `app.css`, `i18n.js` | Interface (CodeMirror 5, marked and DOMPurify from `vendor/`); all texts in `i18n.js` |
 | `mcp_server.py` | MCP server over stdio for Claude Desktop, Claude Code and other MCP clients |

@@ -231,6 +231,16 @@ def jobs_search(term, days, page=1, base=JOBS_BASE, name="jobs.ch"):
     return out
 
 
+def pay_line(sal):
+    """"Salary: ..." line for the rating from the pay data of jobs.ch or schema.org (baseSalary), "" when there is none."""
+    if not isinstance(sal, dict):
+        return ""
+    v = sal.get("range") or sal.get("value")
+    v = v if isinstance(v, dict) else {"value": v}
+    nums = [str(v[k]) for k in ("gte", "lte", "minValue", "maxValue", "value") if v.get(k)]
+    return f"Salary: {' to '.join(nums)} {sal.get('currency') or ''} per {sal.get('unit') or v.get('unitText') or 'YEAR'}\n" if nums else ""
+
+
 def jobs_detail(id_, base=JOBS_BASE):
     d = json.loads(get(f"{base}/api/v1/public/search/job/{id_}"))
     if d.get("is_active") is False:
@@ -240,7 +250,7 @@ def jobs_detail(id_, base=JOBS_BASE):
         raise Closed(f"deadline passed ({end})")
     text = strip_html(d.get("template_text") or d.get("template") or "")
     meta = (f"Title: {d.get('title', '')}\nCompany: {d.get('company_name', '')}\nPlace: {d.get('place', '')}\n"
-            f"Published: {str(d.get('publication_date', ''))[:10]}, deadline: {end}\nWorkload: {d.get('employment_grades', '')}\n\n")
+            f"Published: {str(d.get('publication_date', ''))[:10]}, deadline: {end}\nWorkload: {d.get('employment_grades', '')}\n{pay_line(d.get('salary'))}\n")
     return meta + text, {"title": d.get("title"), "company": d.get("company_name"), "place": d.get("place"), "deadline": end}
 
 
@@ -593,7 +603,7 @@ def page_detail(url):
             raise Closed(f"deadline passed ({end})")
         text = rich(flat(x.get("description")))
         if len(text) > 200:
-            return text, {"company": one(flat(x.get("hiringOrganization"))), "place": one(ld_place(x), 90), "deadline": end}
+            return pay_line(x.get("baseSalary")) + text, {"company": one(flat(x.get("hiringOrganization"))), "place": one(ld_place(x), 90), "deadline": end}
     m = re.search(r'"(?:addressLocality|actualCity|city)"\s*:\s*"([^"\\]{2,60})"', page)  # data of the page's own script
     return strip_html(page)[:12000], {"place": one(m.group(1), 90)} if m else {}
 
@@ -785,6 +795,8 @@ if __name__ == "__main__":  # self-test without network
                     '<updated>2026-11-01T00:00:00Z</updated></entry><entry><title>Bad</title><link href="file:///etc/passwd"/></entry><entry><title>Local</title><link href="http://127.0.0.1:8765/api/settings"/></entry></feed>', "https://example.com/feed")
     assert [(c["title"], c["url"], c["text"]) for c in at] == [("Dev", "https://example.com/1", "S")], at
     # web page: schema.org first, then links
+    assert pay_line({"currency": "CHF", "unit": "YEAR", "range": {"gte": 80000.0, "lte": 120000.0}}) == "Salary: 80000.0 to 120000.0 CHF per YEAR\n"
+    assert pay_line({"currency": "EUR", "value": {"minValue": 30, "unitText": "HOUR"}}) == "Salary: 30 EUR per HOUR\n" and pay_line(None) == pay_line({"value": None}) == ""
     ld = '<html><script type="application/ld+json">{"@graph":[{"@type":"JobPosting","title":"Dev &amp; Ops","hiringOrganization":{"name":"C"},"jobLocation":{"address":{"addressLocality":"Basel"}},"url":"/jobs/5","datePosted":"2026-11-01","description":"<p>T</p>"}]}</script></html>'
     c = feed_parse(src, ld, "https://example.com/jobs")[0]
     assert (c["title"], c["company"], c["place"], c["url"], c["text"]) == ("Dev & Ops", "C", "Basel", "https://example.com/jobs/5", "T"), c
