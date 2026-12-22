@@ -1925,7 +1925,7 @@ async function restoreSession() {
 
 // ---------- Start ----------
 (async () => {
-  try { S = await api("/api/settings"); } catch (e) { msg(t("no_server") + e.message, true); }
+  try { S = await api("/api/settings"); } catch (e) { msg(t(e.status ? "error" : "no_server") + e.message, true); }
   let cached = null;
   try { cached = JSON.parse(localStorage.getItem("rv-layout")); } catch {}
   L = sanitizeLayout(S.layout || cached);
@@ -1939,4 +1939,4 @@ async function restoreSession() {
   let first = false;
   try { first = localStorage.getItem("rv-first-start") === "1"; localStorage.removeItem("rv-first-start"); } catch {}
   if (first) { setView("profile"); profileSection("details"); msg(t("su_welcome")); } else msg(t(S.vim ? "hint" : "hint_simple"));
-})().catch(e => msg(t("no_server") + e.message, true));
+})().catch(e => msg(t(e.status ? "error" : "no_server") + e.message, true));

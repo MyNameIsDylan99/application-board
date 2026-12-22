@@ -16,6 +16,7 @@ import urllib.parse
 import urllib.request
 
 import ai
+import storage
 
 MCP = os.environ.get("RV_JOBSEXPRESS_MCP", "https://mcp.jobs.express")
 AUTH = os.environ.get("RV_JOBSEXPRESS_AUTH", "https://jobs.express")
@@ -38,7 +39,7 @@ def _post(url, data, headers=None, form=False):
 
 
 def _store(d):
-    s = ai.load_secrets()
+    s = storage.read_json(ai.SECRETS, {})  # broken: an error instead of overwriting the other keys
     if d is None:
         s.pop(KEY, None)
     else:

@@ -8,7 +8,6 @@ Tools: list_applications, read_application, read_profile, list_job_results, save
 is deleted; save_draft only creates a new letter file and never overwrites one. JSON-RPC 2.0, one message per line.
 """
 import json
-import os
 import re
 import sys
 from pathlib import Path
@@ -29,9 +28,11 @@ def data_root(argv):
     if storage.env("ROOT"):
         return Path(storage.env("ROOT")).expanduser().resolve()
     try:
-        return Path(json.loads(storage.config_file("settings.json").read_text("utf-8"))["root"])
-    except (OSError, KeyError, json.JSONDecodeError):
+        return Path(storage.read_json(storage.config_file("settings.json"), {})["root"])
+    except (OSError, KeyError):
         return Path.cwd()
+    except ValueError as e:  # broken settings: say so instead of working in some other folder
+        sys.exit(str(e))
 
 
 def letter_path(root, rel):
@@ -48,7 +49,7 @@ def list_applications(root, args):
     for p in lay.letters():
         rel = p.relative_to(root).as_posix()
         e = state.get(rel, {})
-        m = re.search(r"^\*\*(?:Titel|Title):\*\*\s*(.+)$", p.read_text("utf-8"), re.M)
+        m = re.search(r"^\*\*(?:Titel|Title):\*\*\s*(.+)$", p.read_text("utf-8", "replace"), re.M)
         out.append({"path": rel, "company": p.parent.name, "title": m.group(1).strip() if m else "",
                     "status": e.get("status", ""), "phase": e.get("phase", ""), "since": e.get("since", "")})
     return out
@@ -79,6 +80,7 @@ def save_draft(root, args):
     if not company or not re.search(r"^# (Bewerbungsschreiben|Cover Letter)\s*$", content, re.M):
         raise ValueError('company missing, or the content has no heading "# Bewerbungsschreiben" / "# Cover Letter" before the letter')
     p = jobsearch.new_letter_path(root, company)  # never overwrites
+    layout.get(root).drop_state(p.relative_to(root).as_posix())
     storage.write_atomic(p, userprofile.ss(content.strip(), userprofile.load(root)) + "\n")
     return {"path": p.relative_to(root).as_posix(), "note": "Saved as a new letter; it shows up in the board under Open."}
 
@@ -122,6 +124,8 @@ def handle(root, msg):
 
 
 def main(argv):
+    sys.stdin.reconfigure(encoding="utf-8")  # the protocol is UTF-8, Windows pipes are cp1252
+    sys.stdout.reconfigure(encoding="utf-8")
     root = data_root(argv)
     for line in sys.stdin:
         if not line.strip():

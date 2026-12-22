@@ -189,7 +189,7 @@ def suggestion(provider, root, kind, lang="de"):
         sources = f"--- Profile ---\n{text(root, p, 'profile')}\n\n" + documents.collect(root, p, categories={"cvs"}, total=30000)
     elif kind == "style":
         letters = sorted(layout.get(root).letters(), key=lambda x: x.stat().st_mtime, reverse=True)[:8]
-        sources = "\n\n".join(f"--- {b.parent.name} ---\n{letter_part(b.read_text('utf-8'))[:5000]}" for b in letters)
+        sources = "\n\n".join(f"--- {b.parent.name} ---\n{letter_part(b.read_text('utf-8', 'replace'))[:5000]}" for b in letters)
         sources += "\n\n" + documents.collect(root, p, categories={"letters"}, total=20000)
         details = ""
     else:

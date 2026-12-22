@@ -5,10 +5,12 @@ APPLICATION_BOARD_CONFIG, otherwise %APPDATA%\\application-board (Windows), ~/Li
 (macOS) or $XDG_CONFIG_HOME/application-board (default ~/.config/application-board). The folder of the old name
 "bewerbungs-board" and files from the old place next to the code are moved there once.
 """
+import json
 import os
 import re
 import shutil
 import sys
+import threading
 from datetime import datetime
 from pathlib import Path
 
@@ -79,9 +81,26 @@ def tool(name):
 def write_atomic(p, text):
     """Write text so that a crash leaves either the old or the new file, never a half one."""
     p = Path(p)
-    tmp = p.with_name(f".{p.name}.tmp")
-    tmp.write_text(text, "utf-8")
-    os.replace(tmp, p)
+    tmp = p.with_name(f".{p.name}.{os.getpid()}-{threading.get_ident()}.tmp")  # own name per writer: two at once must not share one
+    try:
+        tmp.write_text(text, "utf-8")
+        os.replace(tmp, p)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def read_json(p, default=None):
+    """JSON of a file, default when it does not exist. A broken file (merge conflict, half edited by hand) raises
+    ValueError with file and line: taken as empty it would be overwritten by the next save."""
+    try:
+        return json.loads(Path(p).read_bytes())
+    except FileNotFoundError:
+        return default
+    except json.JSONDecodeError as e:
+        line, why = e.lineno, e.msg
+    except UnicodeDecodeError as e:
+        line, why = e.object[:e.start].count(b"\n") + 1, "not UTF-8"
+    raise ValueError(f"{p}, line {line}: not valid JSON ({why}). Please repair the file, the board does not change it.")
 
 
 def backup(backups, p, label=None):
@@ -152,6 +171,17 @@ if __name__ == "__main__":  # self-test in a temp folder
         raise AssertionError("the name should have been rejected")
     except ValueError:
         pass
+    cfg = tmp / "x.json"
+    assert read_json(cfg, {}) == {}
+    for raw, line in ((b'{\n"a": 1,\n<<<<<<< HEAD\n}', 3), (b'{\n"a": "\xfc"}', 2), (b"", 1)):
+        cfg.write_bytes(raw)
+        try:
+            read_json(cfg, {})
+            raise AssertionError(raw)
+        except ValueError as e:
+            assert f"{cfg}, line {line}:" in str(e), e
+    cfg.write_bytes(b'\xef\xbb\xbf{"a": 1}')  # Windows editors add a BOM
+    assert read_json(cfg) == {"a": 1}
     snap = snapshot(tmp)
     (tmp / "applications" / "other.md").write_text("x", "utf-8")
     write_atomic(letter, "three")

@@ -130,15 +130,20 @@ class Layout:
         return translate(obj, _inverse(FILE_KEYS[kind]), {k: _inverse(m) for k, m in FILE_VALUES.get(kind, {}).items()}, back=True) if self.legacy else obj
 
     def read_json(self, kind, default=None):
-        try:
-            return self.to_en(json.loads(getattr(self, kind).read_text("utf-8")), kind)
-        except (FileNotFoundError, json.JSONDecodeError):
-            return default
+        obj = storage.read_json(getattr(self, kind))
+        return default if obj is None else self.to_en(obj, kind)
 
     def write_json(self, kind, obj):
+        self.read_json(kind)  # a broken file raises here and is never overwritten
         p = getattr(self, kind)
         p.parent.mkdir(parents=True, exist_ok=True)
         storage.write_atomic(p, json.dumps(self.to_disk(obj, kind), ensure_ascii=False, indent=2) + "\n")
+
+    def drop_state(self, rel):
+        """A new letter must not inherit the status of a deleted one with the same path."""
+        state = self.read_json("state", {})
+        if state.pop(rel, None) is not None:
+            self.write_json("state", state)
 
     def read_jsonl(self, kind):
         p = getattr(self, kind)
@@ -226,5 +231,12 @@ if __name__ == "__main__":  # self-test
     assert b.to_disk(b.to_en(posting, "postings"), "postings") == posting and b.to_en(posting, "postings")["https://x"]["status"] == "open"
     b.write_json("state", en)
     assert json.loads(b.state.read_text("utf-8")) == stored and b.read_json("state") == en
+    b.state.write_text("<<<<<<< HEAD\n{}", "utf-8")
+    for fn in (lambda: b.read_json("state", {}), lambda: b.write_json("state", {})):
+        try:
+            fn()
+            raise AssertionError("a broken file must raise")
+        except ValueError as e:
+            assert "review.json, line 1" in str(e) and b.state.read_text("utf-8").startswith("<<<"), e
     assert a.to_en(stored, "state") is stored  # English folders are taken as they are
     print("ok")

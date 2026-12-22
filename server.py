@@ -221,10 +221,7 @@ def cancel_job(kind, key):
 # ---------- Settings and data folder ----------
 
 def load_settings():
-    try:
-        saved = json.loads(SETTINGS.read_text("utf-8"))
-    except (FileNotFoundError, json.JSONDecodeError):
-        saved = {}
+    saved = storage.read_json(SETTINGS, {})
     if "root" in saved:  # set up before the simple mode existed: keeps Vim and the advanced options unless turned off
         saved = {"vim": True, "advanced": True, **saved}
     s = {**DEFAULTS, **{k: v for k, v in saved.items() if k in DEFAULTS}}
@@ -260,12 +257,19 @@ def set_root(path):
     return p
 
 
+def check_switch(path):
+    """A running job reads and writes the data folder: no change to another one meanwhile."""
+    if ROOT and Path(path).expanduser().resolve() != ROOT and working():
+        raise FileExistsError("An AI task or the job search is still running: change the data folder when it is done")
+
+
 def update_settings(body):
     s = load_settings()
     for k, v in body.items():
         if k not in DEFAULTS:
             raise ValueError(f"unknown setting {k}")
         if k == "root":
+            check_switch(v)
             v = str(set_root(v))
         elif k == "theme" and not THEME_RE.fullmatch(str(v)) or k == "lang" and v not in LANGS or k == "tab" and v not in TABS:
             raise ValueError(f"invalid value for {k}")
@@ -303,7 +307,20 @@ def provider_for(task):
     p = next((p for p in s["providers"] if p["id"] == pid), None)
     if not p:
         raise ValueError(f"No provider chosen for task {task}")
+    check_secrets(p)
     return {**p, "_task": task}  # the task goes into the usage log
+
+
+def check_secrets(p):
+    """A broken secrets.json is reported as such, not as a missing key."""
+    if p.get("key_ref") == "secret":
+        storage.read_json(ai.SECRETS)
+
+
+def same_target(a, b):
+    """Does a key of provider a go to the same place with b? Same type and server; no base URL means the default of the type."""
+    where = lambda p: (p.get("type"), *(x.lower() for x in urlparse(p.get("base_url") or ai.DEFAULT_BASE.get(p.get("type"), ""))[:2]))
+    return where(a) == where(b)
 
 
 def rate_provider():
@@ -320,6 +337,10 @@ def save_provider(body):
     pid = re.sub(r"[^a-z0-9]+", "-", (p.get("id") or p.get("name") or "").lower()).strip("-")
     if not pid:
         raise ValueError("name missing")
+    if not p.get("id"):  # a new provider never replaces one with the same name
+        ids, base_id, n = {x["id"] for x in s["providers"]}, pid, 2
+        while pid in ids:
+            pid, n = f"{base_id}-{n}", n + 1
     old = next((x for x in s["providers"] if x["id"] == pid), None) or dict(DEFAULT_PROVIDER, key_ref="")
     base = str(p.get("base_url") or "").strip()
     if base and not re.match(r"https?://", base):
@@ -332,8 +353,8 @@ def save_provider(body):
            "base_url": base, "cmd": str(p.get("cmd") or "").strip()[:500],
            "temperature": None if temp in (None, "") else float(temp), "max_tokens": None if mt in (None, "") else int(mt)}
     key = str(body.get("key") or "")
-    secrets = ai.load_secrets()
-    if body.get("clear_key"):
+    secrets = storage.read_json(ai.SECRETS, {})
+    if body.get("clear_key") or not key and not same_target(old, new):  # a stored key never goes to another provider
         new["key_ref"] = ""
         secrets.pop(pid, None)
     elif key.startswith("env:"):
@@ -356,7 +377,7 @@ def delete_provider(pid):
     s["providers"] = [x for x in s["providers"] if x["id"] != pid]
     fallback = s["providers"][0]["id"]
     s["tasks"] = {t: (v if v != pid else fallback) for t, v in s["tasks"].items()}
-    secrets = ai.load_secrets()
+    secrets = storage.read_json(ai.SECRETS, {})
     if secrets.pop(pid, None) is not None:
         ai.save_secrets(secrets)
     save_settings(s)
@@ -413,6 +434,7 @@ def setup(body):
                              "Dort gibt es schon einen Datenordner: \"Vorhandenen Ordner öffnen\" wählen")
         if path.exists() and any(path.iterdir()):
             raise ValueError("The folder is not empty; choose a new or empty folder" if en else "Der Ordner ist nicht leer; einen neuen oder leeren Ordner wählen")
+        check_switch(path)
         shutil.copytree(DIR / "example" / ("en" if en else "de"), path, dirs_exist_ok=True)
         with LOCK:
             update_settings({"root": str(path)})
@@ -450,7 +472,16 @@ def run_job(rel, feedback):
     prov = provider_for("feedback")
     prof = userprofile.load(ROOT)
     rules = userprofile.rules(prof)
-    session, warning = "", ""
+    session, warning, after_text = "", "", None  # after_text: what the AI left in the file, once it is done
+
+    def restore():
+        """Back to the text from before the round. Only what the AI wrote: other text is an edit by hand, and while
+        Claude Code edits the file itself the two look the same, so the dropped text stays as a version."""
+        now = p.read_text("utf-8", "replace") if p.is_file() else before
+        if now != before and (now == after_text or after_text is None and prov["type"] == "claude-code"):
+            storage.backup(LAY.backups, p)
+            storage.write_atomic(p, before)
+
     try:
         if prov["type"] == "claude-code":  # agentic: Claude Code reads and edits the file itself
             # memory: continue the same Claude conversation per letter; when it is gone, start fresh with the rounds in the prompt
@@ -468,6 +499,7 @@ def run_job(rel, feedback):
                                          ROOT, prov.get("model", ""), resume=old, info=info, task="feedback", **kw)
                 except ai.AIError:
                     ai.check_cancelled()
+                    restore()  # the fresh start must not build on half an edit
                     info, text = {}, None
             if text is None:
                 history = rounds_text(rel)
@@ -490,15 +522,15 @@ def run_job(rel, feedback):
             if not new or not LETTER_HEAD.search(new):
                 raise RuntimeError("Answer without a complete file (markers or the letter heading missing): " + out[:200])
             storage.write_atomic(p, userprofile.ss(new, prof) + "\n")
+            after_text = p.read_text("utf-8")
             text = out.split("===SUMMARY===")[-1].strip() if "===SUMMARY===" in out else ("Feedback applied." if lang() == "en" else "Feedback eingearbeitet.")
+        after_text = p.read_text("utf-8")
+        # sources: what the person wrote (this and earlier feedback), never the AI's answers, which repeat earlier warnings
+        asked = [r.get("feedback", "") for r in learnings.read(ROOT) if r.get("path") == rel]
+        facts, fact_text = check_facts(after_text, before, "\n".join([userprofile.facts_text(ROOT, prof), p.parent.name, feedback, *asked]))
     except Exception:
-        if ai.cancelled() and p.read_text("utf-8") != before:  # cancelled halfway: back to the text from before the round
-            storage.write_atomic(p, before)
+        restore()
         raise
-    after_text = p.read_text("utf-8")
-    # sources: what the person wrote (this and earlier feedback), never the AI's answers, which repeat earlier warnings
-    asked = [r.get("feedback", "") for r in learnings.read(ROOT) if r.get("path") == rel]
-    facts, fact_text = check_facts(after_text, before, "\n".join([userprofile.facts_text(ROOT, prof), p.parent.name, feedback, *asked]))
     warning = "\n\n".join(filter(None, [warning, fact_text]))
     if warning:
         text = f"{text}\n\n{warning}"
@@ -594,7 +626,7 @@ def migrate_moved(state, present):
 # ---------- Pipeline after sending ----------
 
 def log_title(p):
-    t = field(p.read_text("utf-8"), "Titel|Title")
+    t = field(p.read_text("utf-8", "replace"), "Titel|Title")
     return p.parent.name + (f", {t}" if t else "")
 
 
@@ -660,7 +692,7 @@ def pipeline_list():
         phase = it.get("phase") or "sent"
         if mails is None and phase != "rejected":
             mails = thunderbird_mails()
-        new = [] if phase == "rejected" else None if mails is None else pipeline.new_mails(mails, it["company"], p.read_text("utf-8"), d, it.get("since", ""), prof)
+        new = [] if phase == "rejected" else None if mails is None else pipeline.new_mails(mails, it["company"], p.read_text("utf-8", "replace"), d, it.get("since", ""), prof)
         s = pipeline.summary(d, it.get("since", ""))
         if pipeline.ghosted(phase, s):  # long silence: moved to "no reply" like a manual change, with a status entry in the log
             phase = "no_reply"
@@ -709,7 +741,10 @@ def run_learnings(everything):
 
 
 def run_draft(job, plain=False):
+    load_state()  # a broken state file shows up before the AI runs
     res = jobsearch.draft(ROOT, None if plain else provider_for("draft"), job, lang())
+    with LOCK:
+        LAY.drop_state(res["path"])
     posting = res.pop("posting", "")
     if plain:
         return res
@@ -735,9 +770,14 @@ def output_file(rel):
     return p
 
 
+def is_own(p):
+    """Is the resolved path a letter directly in a company folder (no symlink to somewhere else)?"""
+    return p.parent.parent == APPS.resolve() and LAY.is_letter(p.name)
+
+
 def resolve(rel):
     p = (ROOT / rel).resolve()
-    if p.parent.parent != APPS.resolve() or not LAY.is_letter(p.name):
+    if not is_own(p):
         raise ValueError("Path not allowed")
     return p
 
@@ -785,7 +825,7 @@ def scores():
 def _letters():
     state, fresh, out = load_state(), git_new_or_changed(), []
     sc, checks = scores(), jobsearch.statuses(ROOT)
-    files = LAY.letters()
+    files = [p for p in LAY.letters() if is_own(p.resolve())]  # resolve() refuses the others, one would block the whole list
     changed = migrate_moved(state, {p.relative_to(ROOT).as_posix() for p in files})
     for p in files:
         rel = p.relative_to(ROOT).as_posix()
@@ -795,7 +835,7 @@ def _letters():
                 continue  # old, checked-in letters count as done
             entry = state[rel] = {"status": "open", "feedback": "", "since": date.today().isoformat()}
             changed = True
-        text = p.read_text("utf-8")
+        text = p.read_text("utf-8", "replace")  # only for the list; the editor reads strictly, so saving destroys nothing
         link = re.search(r"\]\((https?://[^)\s]+)\)", field(text, "Link"))
         out.append({
             "path": rel, "company": p.parent.name, "file": p.name,
@@ -909,7 +949,11 @@ def get_letter(q, _):
     rel = q1(q, "path")
     p = resolve(rel)
     entry = load_state().get(rel, {})
-    return {"content": p.read_text("utf-8"), "mtime": str(p.stat().st_mtime_ns), "feedback": entry.get("feedback", ""),
+    try:
+        content = p.read_text("utf-8")
+    except UnicodeDecodeError:
+        raise ValueError(f"{rel} is not saved as UTF-8: open it in a text editor and save it with the encoding UTF-8")
+    return {"content": content, "mtime": str(p.stat().st_mtime_ns), "feedback": entry.get("feedback", ""),
             "status": entry.get("status", "open"), "answer": entry.get("answer", "")}
 
 
@@ -1037,12 +1081,17 @@ def get_export(q, _):
     """The whole data folder as one zip (backup). Written to a temp file and streamed, the folder can be large."""
     fd, tmp = tempfile.mkstemp(suffix=".zip")
     os.close(fd)
-    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, compresslevel=1) as z:
-        for d, dirs, files in os.walk(ROOT):
-            dirs[:] = [x for x in dirs if x not in EXPORT_SKIP]
-            for f in files:
-                full = Path(d) / f
-                z.write(full, Path(ROOT.name) / full.relative_to(ROOT))
+    try:
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, compresslevel=1, strict_timestamps=False) as z:  # files dated before 1980
+            for d, dirs, files in os.walk(ROOT):
+                dirs[:] = [x for x in dirs if x not in EXPORT_SKIP]
+                for f in files:
+                    full = Path(d) / f
+                    if full.is_file():  # no dangling links such as the lock files of Emacs
+                        z.write(full, Path(ROOT.name) / full.relative_to(ROOT))
+    except BaseException:
+        os.unlink(tmp)
+        raise
     name = f"{ROOT.name}_{date.today().isoformat()}.zip"
     return Path(tmp), "application/zip", [("Content-Disposition", f"attachment; filename*=UTF-8''{quote(name)}")]
 
@@ -1098,20 +1147,37 @@ def github_get(url, timeout=60):
 
 def unpack_over(data, dest):
     """Release zip (all files under application-board/) over the app folder. Everything is unpacked to a temp folder
-    first, so a broken zip changes nothing; files the new version no longer has stay (unused)."""
-    with tempfile.TemporaryDirectory() as tmp, zipfile.ZipFile(io.BytesIO(data)) as z:
+    first, so a broken zip changes nothing; when copying fails halfway, the old files come back. Files the new version
+    no longer has stay (unused)."""
+    with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as old, zipfile.ZipFile(io.BytesIO(data)) as z:
+        old = Path(old)
         files = [i for i in z.infolist() if not i.is_dir()]
         if not files or any(not i.filename.startswith("application-board/") or ".." in Path(i.filename).parts for i in files):
             raise ValueError("unexpected content in the release zip")
         z.extractall(tmp)
-        for i in files:
-            rel = Path(i.filename).relative_to("application-board")
-            target = dest / rel
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(Path(tmp) / i.filename, target)
-            mode = (i.external_attr >> 16) & 0o777
-            if mode:
-                target.chmod(mode)  # keeps the start script executable
+        rels = [Path(i.filename).relative_to("application-board") for i in files]
+        for rel in rels:
+            if (dest / rel).is_file():
+                (old / rel).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(dest / rel, old / rel)
+        try:
+            for i, rel in zip(files, rels):
+                target = dest / rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(Path(tmp) / i.filename, target)
+                mode = (i.external_attr >> 16) & 0o777
+                if mode:
+                    target.chmod(mode)  # keeps the start script executable
+        except BaseException:
+            for rel in rels:
+                try:
+                    if (old / rel).is_file():
+                        shutil.copy2(old / rel, dest / rel)
+                    else:
+                        (dest / rel).unlink(missing_ok=True)
+                except OSError as e:  # e.g. the locked file itself: still the old one
+                    print(f"Update undone, not restored: {rel} ({e})", file=sys.stderr)
+            raise
 
 
 def install_update(dest=DIR):
@@ -1164,6 +1230,7 @@ def post_restart(q, body):
     """Restart button for developing. The changed code is imported in a test process first: a typo must not leave the board dead."""
     if working():
         raise FileExistsError("An AI task or the job search is still running: restart when it is done")
+    load_settings()  # with a broken settings.json the board would not come back
     r = subprocess.run([sys.executable, "-c", "import server"], cwd=DIR, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
     if r.returncode:
         raise ValueError("Not restarted, the code has an error: " + " ".join(r.stderr.strip().splitlines()[-1:]))
@@ -1203,6 +1270,7 @@ def post_update_install(q, body):
         raise ValueError("Download the new version from the release page")
     if working():
         raise FileExistsError("An AI task or the job search is still running: update when it is done")
+    load_settings()  # with a broken settings.json the board would not come back
     with LOCK:  # no write of the board runs during the update
         install_update()
     UPDATE["ts"] = 0
@@ -1270,6 +1338,9 @@ def post_provider_models(q, body):
         raise ValueError("unknown provider type")
     if p.get("base_url") and not re.match(r"https?://", p["base_url"]):
         raise ValueError("base URL must start with http:// or https://")
+    if not same_target(saved, p):  # a stored key never goes to another provider
+        p["key_ref"] = ""
+    check_secrets(p)
     key = str(body.get("key") or "").strip()
     if key.startswith("env:"):
         p["key_ref"] = key
@@ -1285,6 +1356,7 @@ def post_provider_test(q, body):
     p = next((x for x in load_settings()["providers"] if x["id"] == body.get("id")), None)
     if not p:
         raise ValueError("unknown provider")
+    check_secrets(p)
     try:
         return ai.test(p, cwd=ROOT)
     except ai.AIError as e:
@@ -1292,17 +1364,19 @@ def post_provider_test(q, body):
 
 
 def post_search_config(q, body):
-    cfg = jobsearch.load_config(ROOT)
-    for k, v in body.items():
-        if k not in cfg:
-            raise ValueError(f"unknown field {k}")
-        cfg[k] = v
-    try:
-        jobsearch.check_config(cfg)
-    except ValueError as e:
-        raise ValueError((f"Diese Quelle oder Firma passt nicht: {e}" if lang() == "de" else f"This source or company does not fit: {e}"))
-    jobsearch.save_config(ROOT, cfg)
-    return cfg
+    with LOCK:
+        cfg = jobsearch.load_config(ROOT)
+        for k, v in body.items():
+            if k not in cfg:
+                raise ValueError(f"unknown field {k}")
+            if k != "hidden":  # only /api/search/hide changes it: the form may hold an old list
+                cfg[k] = v
+        try:
+            jobsearch.check_config(cfg)
+        except ValueError as e:
+            raise ValueError((f"Diese Quelle oder Firma passt nicht: {e}" if lang() == "de" else f"This source or company does not fit: {e}"))
+        jobsearch.save_config(ROOT, cfg)
+        return cfg
 
 
 def post_search_test(q, body):
@@ -1319,10 +1393,11 @@ def post_search_start(q, body):
 
 
 def post_search_hide(q, body):
-    cfg = jobsearch.load_config(ROOT)
-    cfg["hidden"] = [u for u in cfg["hidden"] if u != body["url"]] + ([body["url"]] if body.get("hidden") else [])
-    jobsearch.save_config(ROOT, cfg)
-    return {"hidden": cfg["hidden"]}
+    with LOCK:
+        cfg = jobsearch.load_config(ROOT)
+        cfg["hidden"] = [u for u in cfg["hidden"] if u != body["url"]] + ([body["url"]] if body.get("hidden") else [])
+        jobsearch.save_config(ROOT, cfg)
+        return {"hidden": cfg["hidden"]}
 
 
 def post_draft(q, body):
@@ -1491,6 +1566,7 @@ def post_letter(q, body):
     if busy(rel) and "content" in body:
         raise FileExistsError("The AI is working on this letter right now")
     reply = {}
+    load_state()  # broken: an error before the letter is written, not after
     if "content" in body:
         # protection against overwriting when the file was changed elsewhere meanwhile
         if str(body.get("mtime")) != str(p.stat().st_mtime_ns):  # as a string, JS loses precision with ns numbers
@@ -1579,7 +1655,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-store")
+        if not any(k == "Cache-Control" for k, _ in extra):
+            self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")  # an uploaded file is never sniffed into HTML
         self.send_header("Referrer-Policy", "no-referrer")
         if ctype.startswith("text/html"):
@@ -1747,7 +1824,11 @@ def main(argv=None):
     if background:
         return start_background(port, open_browser)
     try:
-        set_root(load_settings()["root"])
+        stored = load_settings()["root"]
+    except ValueError as e:  # broken settings.json: never start with (and save) the defaults
+        sys.exit(f"The board does not start: {e}")
+    try:
+        set_root(stored)
     except ValueError as e:
         print(f"Stored folder not usable ({e}), using {DEFAULT_ROOT}")
         try:

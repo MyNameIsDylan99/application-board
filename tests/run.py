@@ -32,7 +32,7 @@ APP = Path(__file__).resolve().parents[1]
 # every process started by the tests gets its own config folder: never the real settings, keys or mail index
 os.environ["APPLICATION_BOARD_CONFIG"] = tempfile.mkdtemp(prefix="application-board-test-config-")
 os.environ.pop("BEWERBUNGS_BOARD_CONFIG", None)
-MODULES = ["storage", "ai", "userprofile", "documents", "templates", "thunderbird", "penguinmail", "mailapps", "learnings", "pipeline", "finalizing", "sources", "jobsexpress", "jobsearch", "guide"]
+MODULES = ["storage", "layout", "ai", "userprofile", "documents", "templates", "thunderbird", "penguinmail", "mailapps", "learnings", "pipeline", "finalizing", "sources", "jobsexpress", "jobsearch", "guide"]
 FAILED = []
 
 LETTER_DE = """# Infos zur Jobausschreibung
@@ -148,6 +148,22 @@ for bad in (["application-board/../evil", 0o644], ["other/x", 0o644]):
     except ValueError:
         pass
 assert not (d.parent / "evil").exists()
+(d / "a.py").write_text("old a"); (d / "b.py").write_text("old b")  # the second copy fails (disk full, locked file): everything is as before
+real, n = server.shutil.copyfile, []
+def failing(a, b, **kw):
+    n.append(b)
+    if len(n) == 3:
+        raise OSError("disk full")
+    return real(a, b, **kw)
+data = mk([("application-board/a.py", 0o644), ("application-board/new.py", 0o644), ("application-board/b.py", 0o644)])
+server.shutil.copy2, copy2 = (lambda a, b: (b.write_bytes(a.read_bytes()), b)[1]), server.shutil.copy2
+server.shutil.copyfile = failing
+try:
+    server.unpack_over(data, d); raise SystemExit("copying should have failed")
+except OSError:
+    pass
+server.shutil.copyfile, server.shutil.copy2 = real, copy2
+assert (d / "a.py").read_text() == "old a" and (d / "b.py").read_text() == "old b" and not (d / "new.py").exists()
 print("ok")
 """
 
@@ -638,15 +654,15 @@ def run_api(a, data, tmp):
         print("  skip finalize (LibreOffice not found)")
 
 
-def start_server(data, tmp, name):
-    """A board on data with its own config folder; returns (Api, process)."""
+def start_server(data, tmp, name, **extra):
+    """A board on data with its own config folder; extra: more environment variables. Returns (Api, process)."""
     cfg = tmp / f"config-{name}"
     cfg.mkdir()
     (cfg / "settings.json").write_text(json.dumps({"root": str(data), "lang": "de"}), "utf-8")
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
-    env = {**os.environ, "APPLICATION_BOARD_CONFIG": str(cfg), "HOME": str(tmp / "home")}
+    env = {**os.environ, "APPLICATION_BOARD_CONFIG": str(cfg), "HOME": str(tmp / "home"), **extra}
     server = subprocess.Popen([sys.executable, str(APP / "server.py"), str(port)], env=env, stdout=open(tmp / f"server-{name}.log", "w"), stderr=subprocess.STDOUT)
     a = Api(port)
     for _ in range(40):
@@ -725,6 +741,174 @@ def source_tests(a):
     a.call("/api/settings", {"tasks": {"rate": tasks["rate"]}})
     a.call("/api/search/config", {k: cfg[k] for k in ("sources", "custom_sources", "companies", "exclude", "fields", "places")})
     srv.shutdown()
+
+
+def server_tests(tmp):
+    """Robustness: broken JSON, folder switch during a job, API keys, half-done rounds, stale saves, odd files in the data folder."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    print("robustness")
+    (tmp / "robust").mkdir()
+    data, cfg, quote = demo_folder(tmp / "robust"), tmp / "config-robust", urllib.parse.quote
+    apps, de = data / "applications", "applications/Muster AG/letter_Muster.md"
+    state = apps / "_review" / "state.json"
+    claude = tmp / "robust" / "claude"  # a Claude Code that edits the letter and then fails
+    claude.write_text(f"#!{sys.executable}\nopen({str(data / de)!r}, 'w').write('HALF DONE')\nprint('{{\"is_error\": true, \"result\": \"529 overloaded\"}}')\n", "utf-8")
+    claude.chmod(0o755)
+    exports = tmp / "robust" / "tmp"
+    exports.mkdir()
+    a, server = start_server(data, tmp, "robust", APPLICATION_BOARD_CLAUDE=str(claude), TMPDIR=str(exports))
+
+    class Provider(BaseHTTPRequestHandler):
+        seen = []
+
+        def do_GET(self):
+            Provider.seen.append(str(self.headers))
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'{"data": [], "models": []}')
+
+        def log_message(self, *x):
+            pass
+    fake = HTTPServer(("127.0.0.1", 0), Provider)
+    threading.Thread(target=fake.serve_forever, daemon=True).start()
+    try:
+        # stale saves and versions
+        before = (data / de).read_text("utf-8")
+        a.call("/api/letters")
+        stale = a.call("/api/letter", {"path": de, "content": "x", "mtime": "1"})
+        check("letter: stale save refused, text kept", stale.get("_status") == 409 and (data / de).read_text("utf-8") == before, stale)
+        m = a.call("/api/letter?path=" + quote(de))["mtime"]
+        for text in ("second", "third"):
+            m = a.call("/api/letter", {"path": de, "content": text, "mtime": m}).get("mtime")
+        v = a.call("/api/versions?path=" + quote(de))
+        check("letter: one version for quick saves in a row, with the first text", len(v) == 1 and
+              a.call(f"/api/version?path={quote(de)}&name={quote(v[0]['name'])}")["content"] == before and (data / de).read_text("utf-8") == "third", v)
+        a.call("/api/letter", {"path": de, "content": before, "mtime": m})
+        f, backups = a.call("/api/profile/file?key=style"), lambda: [b.read_text("utf-8") for b in (apps / "_review" / "backups").glob("*_profile_style.md")]
+        stale = a.call("/api/profile/file", {"key": "style", "content": "x", "mtime": "1"})
+        check("profile file: stale save refused, no version", stale.get("_status") == 409 and (data / f["path"]).read_text("utf-8") == f["content"] and not backups(), stale)
+        a.call("/api/profile/file", {"key": "style", "content": "new style", "mtime": f["mtime"]})
+        check("profile file: old text kept as a version", (data / f["path"]).read_text("utf-8") == "new style" and backups() == [f["content"]], backups())
+        mem = Path(a.call("/api/memory")["dir"])
+        mem.mkdir(parents=True)
+        (mem / "feedback_x.md").write_text("old memory", "utf-8")
+        m = next(x for x in a.call("/api/memory")["files"] if x["path"].endswith("feedback_x.md"))
+        stale = a.call("/api/memfile", {"path": m["path"], "content": "x", "mtime": "1"})
+        kept = (mem / "feedback_x.md").read_text("utf-8")
+        saved = a.call("/api/memfile", {"path": m["path"], "content": "new memory", "mtime": m["mtime"]})
+        check("memory file: stale save refused, current one saved", stale.get("_status") == 409 and kept == "old memory" and "mtime" in saved
+              and (mem / "feedback_x.md").read_text("utf-8") == "new memory", (stale, kept, saved))
+        # a round that fails halfway
+        if os.name != "nt":
+            a.call("/api/letter", {"path": de, "feedback": "shorter"})
+            a.call("/api/apply", {"path": de})
+            j = a.wait("feedback", de)
+            check("failed Claude round: letter as before, dropped text as a version", j["state"] == "error" and "529" in j["text"] and (data / de).read_text("utf-8") == before
+                  and any(b.read_text("utf-8") == "HALF DONE" for b in (apps / "_review" / "backups").glob("*_letter_Muster.md")), (j, (data / de).read_text("utf-8")[:80]))
+        # other data folder during a job
+        other = tmp / "robust" / "other"
+        (other / "applications").mkdir(parents=True)
+        a.call("/api/providers", {"provider": {"name": "Mock", "type": "cli", "cmd": f'"{sys.executable}" "{tmp / "mock.py"}"'}})
+        a.call("/api/settings", {"tasks": {"feedback": "mock"}})
+        a.call("/api/letter", {"path": de, "feedback": "SLOW"})
+        a.call("/api/apply", {"path": de})
+        switch, same = a.call("/api/settings", {"root": str(other)}), a.call("/api/settings", {"root": str(data)})
+        new = a.call("/api/setup", {"mode": "new", "path": str(tmp / "robust" / "fresh"), "name": "N", "email": "n@example.com"})
+        check("no other data folder during a job", switch.get("_status") == new.get("_status") == 409 and same.get("root") == str(data) and not (tmp / "robust" / "fresh").exists(), (switch, new))
+        time.sleep(0.5)
+        (data / de).write_text("my own edit", "utf-8")
+        a.call("/api/cancel", {"kind": "feedback", "key": de})
+        j = a.wait("feedback", de, 10)
+        check("cancelled round keeps an edit by hand made meanwhile", j["state"] == "cancelled" and (data / de).read_text("utf-8") == "my own edit", j)
+        (data / de).write_text(before, "utf-8")
+        # keys only go to the provider they were stored for
+        url = f"http://127.0.0.1:{fake.server_port}"
+        prov = {"name": "OpenAI", "type": "openai-compatible", "base_url": url + "/v1"}
+        get = lambda pid: next((p for p in a.call("/api/providers") if p["id"] == pid), {})
+        a.call("/api/providers", {"provider": prov, "key": "sk-secret-123456"})
+        a.call("/api/providers/models", {"id": "openai", "type": prov["type"], "base_url": prov["base_url"], "fresh": True})
+        own = "sk-secret-123456" in "".join(Provider.seen)
+        Provider.seen.clear()
+        a.call("/api/providers/models", {"id": "openai", "type": "gemini", "base_url": url, "fresh": True})
+        a.call("/api/providers/models", {"id": "openai", "type": prov["type"], "base_url": url.replace("127.0.0.1", "localhost"), "fresh": True})
+        check("stored key only for its own provider", own and len(Provider.seen) >= 1 and "sk-secret" not in "".join(Provider.seen), Provider.seen)
+        a.call("/api/providers", {"provider": {**prov, "base_url": "http://127.0.0.1:9/v1"}})
+        check("second provider with the same name does not replace the first", get("openai").get("base_url") == prov["base_url"]
+              and (get("openai-2").get("base_url"), get("openai-2").get("key_masked")) == ("http://127.0.0.1:9/v1", ""), a.call("/api/providers"))
+        a.call("/api/providers", {"provider": {**prov, "id": "openai", "model": "m"}})
+        kept = get("openai")["key_masked"]
+        a.call("/api/providers", {"provider": {**prov, "id": "openai", "base_url": "http://127.0.0.1:9/v1"}})
+        check("saving with another server drops the stored key, another model keeps it", kept and get("openai")["key_masked"] == ""
+              and "sk-secret" not in (cfg / "secrets.json").read_text("utf-8"), (kept, get("openai")))
+        # search settings: hidden jobs
+        many = [threading.Thread(target=a.call, args=("/api/search/hide", {"url": f"https://x.example/{i}", "hidden": True})) for i in range(10)]
+        [t.start() for t in many], [t.join() for t in many]
+        a.call("/api/search/config", {"places": ["Bern"], "hidden": []})
+        c = a.call("/api/search/config")
+        check("hidden jobs survive parallel requests and an old settings form", len(c["hidden"]) == 10 and c["places"] == ["Bern"], c["hidden"])
+        # a new application with the path of a deleted one
+        st = json.loads(state.read_text("utf-8"))
+        st.update({f"applications/{n}/letter_{n}.md": {"status": "sent", "phase": "rejected", "feedback": ""} for n in ("Acme", "Zoo")})
+        state.write_text(json.dumps(st), "utf-8")
+        d = a.call("/api/search/draft", {"job": {"text": "Posting", "company": "Acme"}, "plain": True})
+        a.wait("draft", d["key"])
+        msgs = [{"jsonrpc": "2.0", "id": i, "method": "tools/call", "params": {"name": "save_draft", "arguments": {"company": n, "content": "# Cover Letter\n\nGrüsse"}}} for i, n in enumerate(("Zoo", "Zürich AG"))]
+        r = subprocess.run([sys.executable, str(APP / "mcp_server.py"), str(data)], input="\n".join(json.dumps(m, ensure_ascii=False) for m in msgs).encode(), capture_output=True, timeout=30,
+                           env={**os.environ, "PYTHONIOENCODING": "cp1252", "PYTHONUTF8": "0"})  # what a pipe on Windows uses
+        letters = {i["path"]: i for i in a.call("/api/letters")}
+        check("new application does not inherit the status of a deleted one", [(letters.get(f"applications/{n}/letter_{n}.md") or {}).get("status") for n in ("Acme", "Zoo")] == ["open", "open"], letters.keys())
+        zh = list((apps / "Zürich AG").glob("letter_*.md"))
+        check("MCP speaks UTF-8 whatever the system encoding", len(zh) == 1 and "Grüsse" in zh[0].read_text("utf-8") and "Zürich AG" in r.stdout.decode("utf-8", "replace"), r)
+        # odd files
+        ansi = "applications/Ansi AG/letter_Ansi.md"
+        (apps / "Ansi AG").mkdir()
+        (data / ansi).write_bytes("**Titel:** Entwickler für C#\n\n# Bewerbungsschreiben\n\nGrüsse\n".encode("cp1252"))
+        if os.name != "nt":
+            (tmp / "robust" / "elsewhere").mkdir()
+            (tmp / "robust" / "elsewhere" / "letter_Link.md").write_text(before, "utf-8")
+            (apps / "Link AG").symlink_to(tmp / "robust" / "elsewhere")
+            (data / ".#lock").symlink_to("user@host.1:1")
+        st = json.loads(state.read_text("utf-8"))
+        st.update({p: {"status": "sent", "phase": "sent", "since": "2099-01-01", "feedback": ""} for p in (ansi, "applications/Link AG/letter_Link.md")})
+        state.write_text(json.dumps(st), "utf-8")
+        ls, pipe, one = a.call("/api/letters"), a.call("/api/pipeline"), a.call("/api/letter?path=" + quote(ansi))
+        check("a letter that is not UTF-8 and a linked folder do not block the lists", isinstance(ls, list) and isinstance(pipe, list) and [p["path"] for p in pipe] == [ansi]
+              and not any("Link AG" in i["path"] for i in ls), (ls, pipe))
+        check("the editor names the file that is not UTF-8", one.get("_status") == 400 and ansi in one["error"], one)
+        os.utime(data / de, (0, 0))
+        status, _, z = a.call("/api/export", raw=True)
+        names = zipfile.ZipFile(io.BytesIO(z)).namelist() if status == 200 else []
+        check("export with a file from 1970 and a dangling link", any(n.endswith("letter_Muster.md") for n in names) and not list(exports.glob("*.zip")), (status, z[:200]))
+        cache = lambda path: a.call(path, raw=True)[1].get("Cache-Control")
+        check("vendor files are cached, the API is not", (cache("/vendor/marked.min.js"), cache("/app.js"), cache("/api/settings")) == ("max-age=86400", "no-cache", "no-store"), cache("/vendor/marked.min.js"))
+        # broken JSON is reported and never overwritten
+        a.call("/api/providers", {"provider": {**prov, "id": "openai"}, "key": "sk-secret-123456"})
+        hide = ("/api/search/hide", {"url": "https://x.example/99", "hidden": True})
+        for f, calls in ((state, [("/api/letters",), ("/api/letter", {"path": de, "status": "final"})]),
+                         (data / "application-board.json", [("/api/profile",), ("/api/profile", {"town": "Bern"})]),
+                         (apps / "_jobsearch" / "search.json", [("/api/search/config",), hide, ("/api/search/config", {"places": []})]),
+                         (cfg / "settings.json", [("/api/settings",), ("/api/settings", {"theme": "light"}), ("/api/restart", {})]),
+                         (cfg / "secrets.json", [("/api/providers", {"provider": {**prov, "id": "openai"}, "key": "sk-new"}), ("/api/providers", {"delete": "openai"}), ("/api/providers/test", {"id": "openai"})])):
+            good = f.read_bytes()
+            broken = b"{\n<<<<<<< HEAD\n" + good[1:]
+            f.write_bytes(broken)
+            res = [a.call(*c) for c in calls]
+            check(f"broken {f.name}: error with file and line, nothing overwritten", f.read_bytes() == broken
+                  and all(isinstance(x, dict) and x.get("_status") == 400 and f"{f.name}, line 2" in x["error"] for x in res), res)
+            f.write_bytes(good)
+        check("repaired files work again", isinstance(a.call("/api/letters"), list) and get("openai").get("key_masked"))
+        server.terminate()
+        server.wait(5)
+        (cfg / "settings.json").write_text("{\n<<<<<<< HEAD\n", "utf-8")
+        for script in ("server.py", "mcp_server.py"):
+            r = subprocess.run([sys.executable, str(APP / script), *([a.base.rsplit(":", 1)[1]] if script == "server.py" else [])], env={k: v for k, v in {**os.environ, "APPLICATION_BOARD_CONFIG": str(cfg)}.items() if k != "APPLICATION_BOARD_ROOT"},
+                               stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+            check(f"{script} with broken settings.json says why it does not start", r.returncode == 1 and "settings.json, line 2" in r.stderr and "Traceback" not in r.stderr, r)
+    finally:
+        fake.shutdown()
+        server.terminate()
+        server.wait(5)
 
 
 def legacy_tests(tmp):
@@ -823,6 +1007,7 @@ if __name__ == "__main__":
     update_tests()
     port, data, cfg, env = api_tests(tmp)
     legacy_tests(tmp)
+    server_tests(tmp)
     upgrade_tests(tmp)
     if "--ui" in sys.argv:
         ui_tests(port, env)

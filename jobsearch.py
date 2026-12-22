@@ -343,7 +343,7 @@ def choices(root, cfg, n=12):
     for x in letters:
         if len(yes) >= n:
             break
-        m = re.search(r"^\*\*(?:Titel|Title):\*\*\s*(.+)$", x.read_text("utf-8"), re.M)
+        m = re.search(r"^\*\*(?:Titel|Title):\*\*\s*(.+)$", x.read_text("utf-8", "replace"), re.M)
         if m and not x.parent.name.startswith("_"):
             yes.append(f"{m.group(1).strip()} at {x.parent.name}")
     if not yes and not no:
@@ -470,7 +470,7 @@ def applied_letters(root):
             continue
         ls = list(d.glob(f"{lay.letter}*.md"))
         for p in ls:
-            m = re.search(r"^\*\*Link:\*\*.*?(https?://[^\s)>]+)", p.read_text("utf-8"), re.M)
+            m = re.search(r"^\*\*Link:\*\*.*?(https?://[^\s)>]+)", p.read_text("utf-8", "replace"), re.M)
             sent = min((e["date"] for e in pipeline.read(p)["events"]), default="")
             since = sent or (state.get(p.relative_to(root).as_posix()) or {}).get("since") or day(p)
             out.append((d.name, since, job_history.normalize(m.group(1)) if m else ""))
@@ -791,7 +791,7 @@ def draft(root, provider, job, lang="de"):
     profile, style = userprofile.text(root, prof, "profile"), userprofile.text(root, prof, "style")
     letters = sorted((x for x in lay.letters() if not x.parent.name.startswith("_") and x != p),
                      key=lambda x: x.stat().st_mtime, reverse=True)[:2]
-    examples = [ai.clip(b.read_text("utf-8"), 9000, "example letter") for b in letters] + ["", ""]
+    examples = [ai.clip(b.read_text("utf-8", "replace"), 9000, "example letter") for b in letters] + ["", ""]
     try:
         posting = job["text"] if job.get("text") else load_posting(url)
     except Exception as e:
