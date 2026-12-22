@@ -18,7 +18,7 @@ from email.message import EmailMessage
 from email.utils import format_datetime
 from pathlib import Path
 
-from thunderbird import DAYS, SKIP, TEXT_MAX, _fold
+from thunderbird import DAYS, SKIP, TEXT_MAX, _fold, domains, html_text
 
 ATTACHES = False
 PREFIX = "pm:"
@@ -61,7 +61,7 @@ def _stamp(db):
 
 
 QUERY = """SELECT m.account_id, m.id, m.rfc822_msgid, m.from_name, m.from_addr, m.to_addrs, m.subject, m.date,
-  COALESCE(b.text, b.html, m.snippet, ''),
+  COALESCE(NULLIF(b.text, ''), b.html, m.snippet, ''), COALESCE(b.text, '') = '' AND b.html IS NOT NULL,
   (SELECT x.name FROM message_mailboxes mm JOIN mailboxes x ON x.key = mm.mailbox
    WHERE mm.account_id = m.account_id AND mm.message_id = m.id
    ORDER BY CASE x.role WHEN 'inbox' THEN 0 WHEN 'sent' THEN 1 ELSE 2 END, x.kind IN ('system', 'tag'), x.name LIMIT 1)
@@ -86,12 +86,13 @@ def index(db=None):
             skip = [k for k, role, name in con.execute("SELECT key, role, name FROM mailboxes") if role in SKIP_ROLES or SKIP.search(name)]
             rows = con.execute(QUERY, (limit, json.dumps(skip))).fetchall()
         mails = []
-        for acc, mid, msgid, fname, faddr, to, subject, ms, text, folder in rows:
+        for acc, mid, msgid, fname, faddr, to, subject, ms, text, is_html, folder in rows:
             local = datetime.fromtimestamp(ms / 1000, timezone.utc).astimezone()
             sender, to = _addr(fname, faddr), _to(to)
+            text = html_text(text) if is_html else text
             mails.append({"token": f"pm:{acc}:{mid}", "ts": ms / 1000, "date": local.date().isoformat(), "time": local.strftime("%H:%M"),
                           "folder": folder or "Penguin Mail", "from": sender, "to": to, "subject": subject or "",
-                          "mid": f"<{msgid.strip('<>')}>" if msgid else "",
+                          "mid": f"<{msgid.strip('<>')}>" if msgid else "", "domains": domains(sender, to),
                           "search": _fold(f"{subject} {sender} {to} {(text or '')[:TEXT_MAX]}")})
         _CACHE.update(db=db, stamp=stamp, mails=mails)
         return mails
@@ -168,15 +169,17 @@ INSERT INTO mailboxes VALUES (1, 1, 'Inbox', 'inbox', 'system'), (2, 1, 'Trash',
         ("a", "1@x", "Anna Écla", "anna@firma.ch", json.dumps([{"name": None, "email": "max@x.ch"}]), "Einladung", now, "snip"),
         ("b", None, None, "hr@other.ch", "[]", "Gelöscht", now - 1000, "weg"),
         ("c", "3@x", None, "old@x.ch", "[]", "Alt", now - (DAYS + 5) * 86400000, ""),
-        ("d", "4@x", None, "x@y.ch", "[]", "Im Papierkorb-Unterordner", now, "")])
-    con.execute("INSERT INTO bodies VALUES (1, 'a', NULL, 'Hallo Welt\nTermin am Montag')")
-    con.executemany("INSERT INTO message_mailboxes VALUES (1, ?, ?)", [("a", 3), ("a", 1), ("b", 2), ("d", 4)])
+        ("d", "4@x", None, "x@y.ch", "[]", "Im Papierkorb-Unterordner", now, ""),
+        ("e", "5@x", None, "hr@html.ch", "[]", "HTML", now - 2000, "snip")])
+    con.execute("INSERT INTO bodies VALUES (1, 'a', NULL, 'Hallo Welt\nTermin am Montag'), (1, 'e', '<style>p{x}</style><p>M&uuml;ller</p>', '')")
+    con.executemany("INSERT INTO message_mailboxes VALUES (1, ?, ?)", [("a", 3), ("a", 1), ("b", 2), ("d", 4), ("e", 1)])
     con.commit()
     con.close()
     m = index(db)
-    assert [x["subject"] for x in m] == ["Einladung"], m  # trash (also a subfolder without role) and older than DAYS are left out
+    assert [x["subject"] for x in m] == ["Einladung", "HTML"], m  # trash (also a subfolder without role) and older than DAYS are left out
     assert m[0]["folder"] == "Inbox" and m[0]["mid"] == "<1@x>" and m[0]["to"] == "max@x.ch" and "termin am montag" in m[0]["search"]
     assert "ecla" in m[0]["search"] and m[0]["token"] == "pm:1:a"
+    assert m[1]["search"].split() == ["html", "hr@html.ch", "muller"] and m[1]["domains"] == ["html.ch"], m[1]
     e = email.message_from_bytes(raw("pm:1:a", db))
     assert "anna@firma.ch" in e["from"] and e["subject"] == "Einladung" and "Hallo Welt" in e.get_payload(decode=True).decode()
     assert mailto("a@b.ch", "Bewerbung & Co", "Zeile 1\nZeile 2") == "mailto:a@b.ch?subject=Bewerbung%20%26%20Co&body=Zeile%201%0AZeile%202"

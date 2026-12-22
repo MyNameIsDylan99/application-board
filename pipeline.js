@@ -406,7 +406,7 @@ async function addMail(token, b) {
 async function importEml(file) {
   if (!dossier) return;
   try {
-    const m = await postJson("/api/eml", {raw: await file.text()});
+    const m = await postJson("/api/eml", {data: await readBase64(file.slice(0, 2e6))});
     setSource("manual");
     const form = $("#aForm");
     for (const k of ["type", "date", "time", "title", "text"]) form[k].value = m[k];

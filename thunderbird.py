@@ -8,6 +8,7 @@ Changed folders are re-read on the next call. Read-only; Thunderbird may keep ru
 import configparser
 import email
 import gzip
+import html
 import json
 import os
 import re
@@ -17,7 +18,7 @@ import time
 import unicodedata
 from datetime import datetime, timedelta, timezone
 from email.errors import HeaderParseError
-from email.header import decode_header, make_header
+from email.header import decode_header
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 
@@ -27,6 +28,8 @@ CAP = 1024 * 1024 * 1024  # ponytail: at most 1 GB per folder on the first read 
 DAYS = 365
 TEXT_MAX = 20000  # characters of mail text per mail in the index
 SKIP = re.compile(r"(?i)(trash|papierkorb|spam|junk|drafts|entw[uü]rfe|vorlagen|templates|outbox|postausgang|gel[oö]scht|deleted)")
+VERSION = 2  # of the entries; raise it when their content changes, then the cache is built again
+NOT_MBOX = (".msf", ".dat", ".html", ".json", ".eml", ".wdseml")  # other files between the folders
 CACHE = None  # Path of a gzip JSON file; set by the server so the index survives a restart (None: memory only)
 INDEX = {}  # path -> {"stamp": (mtime, size), "mails": [...], "path": Path}
 LOCK = threading.Lock()
@@ -67,8 +70,8 @@ def folders(prof, days=DAYS):
     for top in ("ImapMail", "Mail"):
         for f in (prof / top).rglob("*") if (prof / top).is_dir() else []:
             rel = f.relative_to(prof / top)
-            if (f.is_file() and not f.suffix and f.stat().st_size and f.stat().st_mtime >= limit
-                    and not any(SKIP.search(part) for part in rel.parts)):
+            if (f.is_file() and f.suffix.lower() not in NOT_MBOX and f.stat().st_size and f.stat().st_mtime >= limit
+                    and not any(SKIP.search(part) for part in rel.parts) and (not f.suffix or _boundary(f, 0))):  # "jobs.ch" is a folder too
                 yield f, "/".join(p.removesuffix(".sbd") for p in rel.parts)
 
 
@@ -95,6 +98,7 @@ def _fold(s):
     return unicodedata.normalize("NFKD", s.lower()).encode("ascii", "ignore").decode()
 
 
+EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 HEADER = re.compile(r"^(date|subject|from|to|message-id):[ \t]*(.*(?:\r?\n[ \t].*)*)", re.I | re.M)
 
 
@@ -110,10 +114,42 @@ def _h(k, name):
     v = k.get(name, "") or ""
     try:
         if "=?" not in v:  # raw header read as latin-1, turn back into utf-8
-            return v.encode("latin-1").decode("utf-8", "replace")
-        return str(make_header(decode_header(v)))
+            return v.encode("latin-1").decode("utf-8")
+        return "".join(s if isinstance(s, str) else s.decode(c or "latin-1", "replace") for s, c in decode_header(v))
     except (HeaderParseError, LookupError, UnicodeError):
         return v
+
+
+def head(raw):
+    """(date or None, headers) of a mail; a date without a zone is UTC. For the index and the log, so both agree."""
+    end = raw.find(b"\n\n")
+    k = _headers(raw[:end if end >= 0 else 20000])
+    try:
+        dt = parsedate_to_datetime(k.get("date", ""))
+    except (TypeError, ValueError):
+        return None, k
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc), k
+
+
+def html_text(s):
+    """Text of an HTML mail: without styles, scripts, comments and tags, entities decoded."""
+    s = re.sub(r"<!--.*?(?:-->|\Z)|<(style|script)\b.*?(?:</\1\s*>|\Z)", " ", s, flags=re.I | re.S)
+    return html.unescape(re.sub(r"<[^>]+>", " ", re.sub(r"<(br|/p|/div)[^>]*>", "\n", s, flags=re.I)))
+
+
+def part_text(part):
+    """Text of a text part; an unknown charset is read as UTF-8."""
+    data = part.get_payload(decode=True) or b""
+    try:
+        s = data.decode(part.get_content_charset() or "utf-8", "replace")
+    except (LookupError, ValueError):
+        s = data.decode("utf-8", "replace")
+    return html_text(s) if part.get_content_type() == "text/html" else s
+
+
+def domains(*headers):
+    """Mail domains in address headers, kept in every index entry (a list, for the JSON cache)."""
+    return sorted({a.split("@")[1].lower() for a in EMAIL.findall(" ".join(headers))})
 
 
 def _text(raw):
@@ -122,29 +158,20 @@ def _text(raw):
     for part in email.message_from_bytes(raw).walk():
         if part.get_content_maintype() != "text" or "attachment" in str(part.get("content-disposition", "")).lower():
             continue
-        data = part.get_payload(decode=True) or b""
-        try:
-            out.append(data.decode(part.get_content_charset() or "utf-8", "replace"))
-        except LookupError:
-            out.append(data.decode("utf-8", "replace"))
-    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", "\n".join(out)))
+        out.append(part_text(part))
+    return re.sub(r"\s+", " ", "\n".join(out))
 
 
 def _parse(raw, off, length, name, limit):
     """Index entry of one mail, or None when it is older than limit or has no date."""
-    end = raw.find(b"\n\n")
-    k = _headers(raw[:end if end >= 0 else 20000])
-    try:
-        dt = parsedate_to_datetime(k.get("date", ""))
-        dt = dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
-    except (TypeError, ValueError):
-        return None
-    if dt < limit:
+    dt, k = head(raw)
+    if not dt or dt < limit:
         return None
     subject, sender, to = _h(k, "subject"), _h(k, "from"), _h(k, "to")
     local = dt.astimezone()
     return {"token": f"{off}:{length}:{name}", "ts": dt.timestamp(), "date": local.date().isoformat(), "time": local.strftime("%H:%M"),
             "folder": name, "from": sender, "to": to, "subject": subject, "mid": (k.get("message-id") or "").strip(),
+            "domains": domains(sender, to),
             "search": _fold(f"{subject} {sender} {to} {_text(raw)[:TEXT_MAX]}")}
 
 
@@ -184,7 +211,7 @@ def _load():
             data = json.load(h)
     except (OSError, ValueError, EOFError):
         return
-    if data.get("days") == DAYS:
+    if (data.get("version"), data.get("days")) == (VERSION, DAYS):
         INDEX.update({k: {**v, "stamp": tuple(v["stamp"]), "path": Path(k)} for k, v in data.get("folders", {}).items()})
 
 
@@ -194,7 +221,7 @@ def _save():
     tmp = CACHE.with_name(CACHE.name + ".tmp")
     try:
         with gzip.open(tmp, "wt", encoding="utf-8", compresslevel=1) as h:
-            json.dump({"days": DAYS, "folders": {k: {"stamp": v["stamp"], "mails": v["mails"]} for k, v in INDEX.items()}}, h, ensure_ascii=False)
+            json.dump({"version": VERSION, "days": DAYS, "folders": {k: {"stamp": v["stamp"], "mails": v["mails"]} for k, v in INDEX.items()}}, h, ensure_ascii=False)
         os.chmod(tmp, 0o600)  # mail texts
         os.replace(tmp, CACHE)
     except OSError:
@@ -324,6 +351,13 @@ def compose_arg(to, subject, body_file, files):
     return ",".join(parts)
 
 
+def body_dir(cmd, home):
+    """Folder for the text file, None: the temp folder. Flatpak and Snap have their own /tmp, but both see their data
+    folder under its real path (so does a Thunderbird without sandbox, when the snap folder is only a leftover)."""
+    d = home / (".var/app/org.mozilla.Thunderbird" if cmd[0] == "flatpak" else "snap/thunderbird/common")
+    return d if d.is_dir() else None
+
+
 def compose(to, subject, body, files=()):
     """Opens a Thunderbird compose window with the mail and the attachments. Nothing is sent: that stays a click
     in Thunderbird."""
@@ -332,8 +366,8 @@ def compose(to, subject, body, files=()):
     cmd = program()
     if not cmd:
         raise FileNotFoundError("Thunderbird not found")
-    # ponytail: the text file stays in the temp folder (Thunderbird reads it after this returns)
-    f = Path(tempfile.mkdtemp(prefix="bb-mail-")) / "mail.txt"
+    # shortcut: the text file stays there (Thunderbird reads it after this returns), clean up when that adds up in a sandbox folder
+    f = Path(tempfile.mkdtemp(prefix="bb-mail-", dir=body_dir(cmd, Path.home()))) / "mail.txt"
     f.write_text(body, "utf-8")
     subprocess.Popen([*cmd, "-compose", compose_arg(to, subject, f, files)], stdin=subprocess.DEVNULL,
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
@@ -372,6 +406,26 @@ def _self_test():
     INDEX.clear()  # a restart: everything comes from the cache, nothing changed on disk
     _load()
     assert sum(len(e["mails"]) for e in INDEX.values()) == 11 and b"Subject: m30" in raw(search("m30", prof=tmp)[0][0]["token"])
+    with gzip.open(CACHE, "rt", encoding="utf-8") as h:
+        data = json.load(h)
+    del data["version"]  # a cache of an older version is built again
+    with gzip.open(CACHE, "wt", encoding="utf-8") as h:
+        json.dump(data, h)
+    INDEX.clear()
+    _load()
+    assert not INDEX and search("", prof=tmp)[1] == 11
+    (tmp / "ImapMail/x/jobs.ch").write_bytes(mail(40))  # a folder with a dot, next to files that are none
+    (tmp / "ImapMail/x/jobs.ch.msf").write_bytes(mail(41))
+    (tmp / "ImapMail/x/notes.txt").write_bytes(b"text\n" + mail(42))
+    assert {m["subject"] for m in index(tmp) if m["subject"] > "m3"} == {"m30", "m40"} and index(tmp)[0]["domains"] == ["b.ch"]
+    assert _h({"from": "=?utf-8?q?M=C3=BCller?=, =?utf-8?q?J=C3=B6rg?= <j@x.ch>"}, "from") == "Müller, Jörg <j@x.ch>"
+    page = "<html><style>p{color:red}</style><!-- <b>x</b> --><p>M&uuml;ller AG l&auml;dt Sie ein</p>1 &lt; 2<script>x()"
+    assert " ".join(html_text(page).split()) == "Müller AG lädt Sie ein 1 < 2", html_text(page)
+    assert "muller ag ladt" in _parse(b"Date: " + now.encode() + b"\nContent-Type: text/html\n\n" + page.encode(), 0, 0, "x", datetime.fromtimestamp(0, timezone.utc))["search"]
+    assert body_dir(["flatpak", "run"], tmp) is None and body_dir(["thunderbird"], tmp) is None
+    for cmd, d in ((["flatpak", "run"], ".var/app/org.mozilla.Thunderbird"), (["/usr/bin/thunderbird"], "snap/thunderbird/common")):
+        (tmp / d).mkdir(parents=True)
+        assert body_dir(cmd, tmp) == tmp / d
     arg = compose_arg("a@b.ch", "Bewerbung, Zürich's", "/t/m.txt", ["/x/A, B.pdf", "/x/c.pdf"])
     uri = lambda f: Path(f).resolve().as_uri()  # file:///C:/x/... on Windows
     assert arg == f"to='a@b.ch',subject='Bewerbung, Zürich’s',message='/t/m.txt',attachment='{uri('/x/A, B.pdf')},{uri('/x/c.pdf')}'", arg

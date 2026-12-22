@@ -18,7 +18,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import penguinmail
-from thunderbird import DAYS, SKIP, TEXT_MAX, _fold, _parse, merge
+from thunderbird import DAYS, SKIP, TEXT_MAX, _fold, _parse, domains, merge
 
 MAIL_MAX = 4 * 1024 * 1024  # bytes read per mail for the index; the text comes before the attachments
 REFRESH = 30  # seconds until the store is looked at again
@@ -225,7 +225,7 @@ function Walk($folder, $path) {
   if ($folder.DefaultItemType -eq 0) {
     $items = $folder.Items; $items.Sort('[ReceivedTime]', $true); $n = 0
     for ($m = $items.GetFirst(); $m -and $n -lt $in.max; $m = $items.GetNext()) {
-      if ($m.Class -ne 43) { continue }
+      if (43, 53 -notcontains $m.Class) { continue }  # mails and meeting requests
       try {
         $ts = ([DateTimeOffset]$m.ReceivedTime).ToUnixTimeMilliseconds()
         if ($ts -lt $in.since) { break }
@@ -250,6 +250,8 @@ foreach ($s in $app.Session.Stores) {
 class Outlook(Store):
     """Classic Outlook on Windows through its COM interface. The new Outlook has none: use "Outlook on the web"."""
     PREFIX = "ol:"
+    FULL = 3600  # seconds until everything is read again: a mail can arrive days after its date (an account that syncs late)
+    full = None  # when that was done last
     MAX = 3000  # shortcut: newest mails per folder, raise it when someone's year is bigger
 
     def present(self):
@@ -268,11 +270,14 @@ class Outlook(Store):
     def read(self, old):
         since = (datetime.now(timezone.utc) - timedelta(days=DAYS)).timestamp()
         kept = {k: m for k, m in old.items() if m["ts"] >= since}
-        newest = max((m["ts"] for m in kept.values()), default=0)
+        full = self.full is None or time.monotonic() - self.full > self.FULL
+        newest = 0 if full else max((m["ts"] for m in kept.values()), default=0)
         ask = {"since": int(max(since, newest - 86400) * 1000), "skip": SKIP.pattern, "max": self.MAX, "text": TEXT_MAX}  # later: only the new ones
         out = _checked([*self.program(), OUTLOOK_READ], json.dumps(ask), "Outlook", 1800)
         if out.strip() == "closed":
             raise NotReadable("closed")
+        if full:
+            self.full = time.monotonic()
         return {**kept, **self.entries(out)}
 
     def entries(self, out):
@@ -286,7 +291,7 @@ class Outlook(Store):
             to = ", ".join(penguinmail._addr(a.get("name"), a.get("email")) for a in r["to"] or [])
             subject, text = r["subject"] or "", r["text"] or ""
             mails[r["id"]] = {"token": self.PREFIX + r["id"], "ts": r["ts"] / 1000, "date": local.date().isoformat(), "time": local.strftime("%H:%M"),
-                              "folder": r["folder"], "from": sender, "to": to, "subject": subject, "mid": (r["mid"] or "").strip(),
+                              "folder": r["folder"], "from": sender, "to": to, "subject": subject, "mid": (r["mid"] or "").strip(), "domains": domains(sender, to),
                               "text": text, "search": _fold(f"{subject} {sender} {to} {text}")}
         return mails
 
@@ -392,13 +397,20 @@ def _self_test():
                                                   "subject": "Einladung", "mid": "<o@x>", "text": "Hallo\r\nWelt"}) + "\n")
     e = email.message_from_bytes(ol.raw("ol:AB"))
     assert (e["from"], e["to"], e["subject"], e["message-id"]) == ("Anna <anna@firma.ch>", "Max <max@x.ch>", "Einladung", "<o@x>") and "Welt" in e.get_payload()
-    asked = []
-    globals()["_checked"], real = (lambda cmd, text, *a: asked.append(json.loads(text)) or "closed\n"), _checked
+    asked, answer = [], "closed\n"
+    globals()["_checked"], real = (lambda cmd, text, *a: asked.append(json.loads(text)) or answer), _checked
     ol.program = lambda: ["ps"]
     try:
         raise AssertionError(ol.read(ol.mails))
     except NotReadable as e:
-        assert e.reason == "closed" and asked[0]["since"] == ts - 86400000  # only what is new
+        assert e.reason == "closed"
+    answer = ""
+    for _ in range(2):
+        assert "AB" in ol.read(ol.mails)
+    ol.full -= ol.FULL + 1
+    ol.read(ol.mails)
+    old = ts - (DAYS - 1) * 86400000
+    assert [a["since"] < old for a in asked] == [True, True, False, True] and asked[2]["since"] == ts - 86400000  # everything, then only what is new, later everything again
     globals()["_checked"] = real
     assert '"' not in OUTLOOK_READ + OUTLOOK_COMPOSE
     assert real([sys.executable, "-c", "import sys; print(sys.stdin.read())"], "ü", "x").strip() == "ü" or os.name == "nt"
