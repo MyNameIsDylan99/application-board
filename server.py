@@ -1139,9 +1139,8 @@ def restart():
     """Starts the (new) server.py in this process; the listening socket is not inherited, so the port is free again."""
     cmd = [sys.executable, "-u", str(DIR / "server.py"), *[a for a in sys.argv[1:] if a != "--open"]]
     if sys.platform == "win32":  # execv there does not quote paths with spaces and starts a second process anyway
+        SERVER.next = cmd  # main() starts it: this is a daemon thread, it dies as soon as the server loop has ended
         SERVER.shutdown()
-        SERVER.server_close()
-        subprocess.Popen(cmd)
     else:
         os.execv(sys.executable, cmd)
 
@@ -1780,7 +1779,10 @@ def main(argv=None):
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        pass
+        return
+    server.server_close()  # frees the port for the restarted board
+    if getattr(server, "next", None):
+        subprocess.Popen(server.next)
 
 
 if __name__ == "__main__":
