@@ -126,6 +126,10 @@ Event types: `Mail in` (Mail rein), `Mail out` (Mail raus), `Appointment` (Termi
 `Status`. A file keeps the language it was created in; the API uses the ids `mail_in`, `mail_out`, `appointment`,
 `deadline`, `note`, `status`.
 
+Editing by hand: an event starts with `### YYYY-MM-DD` or `### YYYY-MM-DD HH:MM`, then ` · type · title`. An unknown type becomes a
+note with the type in its title. Text before the first event or the first section moves to the notes. The board writes a
+backslash before lines in your text that would otherwise count as structure (`\## Notes`); it does not show it.
+
 ## Job search result: `applications/_jobsearch/jobsearch_<date>.md`
 
 ```markdown

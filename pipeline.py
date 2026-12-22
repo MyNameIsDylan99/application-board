@@ -19,12 +19,13 @@ import email.policy
 import re
 import unicodedata
 from datetime import date
-from email.utils import parsedate_to_datetime
 
 import ai
 import layout
 import storage
+import thunderbird
 import userprofile
+from thunderbird import EMAIL
 
 PHASES = ("sent", "no_reply", "replied", "interview", "offer", "rejected")
 GHOST_DAYS = 30  # this long without any activity after sending (or after a reply): phase "no_reply"
@@ -43,7 +44,28 @@ HEADINGS = {
     "en": {"title": "Log", "events": "Events", "preparation": "Preparation", "notes": "Notes"},
 }
 SECTION_KEYS = {name: key for h in HEADINGS.values() for key, name in h.items() if key != "title"}
-EVENT_HEAD = re.compile(r"^### (\d{4}-\d{2}-\d{2})(?: (\d{2}:\d{2}))? · ([^·\n]+?)(?: · (.*))?$", re.M)
+TIME = r"(?:[01]?\d|2[0-3]):[0-5]\d"
+EVENT_HEAD = re.compile(rf"^### (\d{{4}}-\d{{2}}-\d{{2}})(?: ({TIME}))? · ([^·\n]+?)(?: · (.*))?$", re.M)
+SECTION = rf"## (?:{'|'.join(SECTION_KEYS)})[ \t]*$"
+# lines that would be read as structure get a backslash in front (one more when they have some already): any heading in
+# the text of an event, the section headings in preparation and notes
+HEADING = "#"
+
+
+def escape(text, what):
+    text = str(text or "").replace("\r\n", "\n").replace("\r", "\n").strip()
+    return re.sub(rf"^(?=\\*{what})", r"\\", text, flags=re.M)
+
+
+def unescape(text, what):
+    return re.sub(rf"^\\(?=\\*{what})", "", text.strip(), flags=re.M)
+
+
+def is_date(s):
+    try:
+        return bool(re.fullmatch(r"\d{4}-\d{2}-\d{2}", s)) and bool(date.fromisoformat(s))
+    except ValueError:
+        return False
 
 
 def clean_title(s):
@@ -60,21 +82,30 @@ def path(letter):
 
 
 def parse(text):
-    """Markdown -> {"events", "preparation", "notes", "lang"}; German and English headings both work."""
-    names = "|".join(SECTION_KEYS)
-    parts = {"events": "", "preparation": "", "notes": ""}
-    for m in re.finditer(rf"^## ({names})[ \t]*\n(.*?)(?=^## (?:{names})[ \t]*$|\Z)", text, re.M | re.S):
-        parts[SECTION_KEYS[m.group(1)]] = m.group(2).strip()
+    """Markdown -> {"events", "preparation", "notes", "lang"}; German and English headings both work. Files are also edited by
+    hand: a section heading that comes again is text of the section it is in, and text that belongs nowhere (before the
+    first section or the first event) goes to the notes."""
+    sections = []  # [(key, heading)]
+    for m in re.finditer("^" + SECTION, text, re.M):
+        key = SECTION_KEYS[m.group()[3:].strip()]
+        if key not in [k for k, _ in sections]:
+            sections.append((key, m))
+    ends = [m.start() for _, m in sections[1:]] + [len(text)]
+    parts = {"events": "", "preparation": "", "notes": "", **{key: text[m.end():end] for (key, m), end in zip(sections, ends)}}
+    before = re.sub(r"\A\s*# (?:Verlauf|Log):.*", "", text[:sections[0][1].start() if sections else len(text)].lstrip("\ufeff"))
     canonical = {name: t for names in TYPE_NAMES.values() for t, name in names.items()}
-    events, heads = [], list(EVENT_HEAD.finditer(parts["events"]))
+    events, heads = [], [m for m in EVENT_HEAD.finditer(parts["events"]) if is_date(m.group(1))]
+    lead = parts["events"][:heads[0].start() if heads else len(parts["events"])]
+    notes = [unescape(before, SECTION), unescape(lead, HEADING), unescape(parts["notes"], SECTION)]
     for i, m in enumerate(heads):
         end = heads[i + 1].start() if i + 1 < len(heads) else len(parts["events"])
-        body = parts["events"][m.end():end].strip()
-        kind = m.group(3).strip()
-        events.append({"date": m.group(1), "time": m.group(2) or "", "type": canonical.get(kind, kind), "title": (m.group(4) or "").strip(),
-                       "text": re.sub(r"^\\(#)", r"\1", body, flags=re.M)})
-    lang = "en" if re.search(r"^## (Events|Preparation|Notes)\b", text, re.M) else "de"
-    return {"events": ordered(events), "preparation": parts["preparation"], "notes": parts["notes"], "lang": lang}
+        kind, title = m.group(3).strip(), (m.group(4) or "").strip()
+        if kind not in canonical:  # a type of the user's own: a note that keeps the name
+            title = ": ".join(filter(None, [kind, title]))
+        events.append({"date": m.group(1), "time": m.group(2).rjust(5, "0") if m.group(2) else "", "type": canonical.get(kind, "note"),
+                       "title": title, "text": unescape(parts["events"][m.end():end], HEADING)})
+    lang = "en" if sections and sections[0][1].group()[3:].strip() in HEADINGS["en"].values() else "de"
+    return {"events": ordered(events), "preparation": unescape(parts["preparation"], SECTION), "notes": "\n\n".join(filter(None, notes)), "lang": lang}
 
 
 def ordered(events):
@@ -85,23 +116,23 @@ def render(title, d, lang="de"):
     h = HEADINGS.get(lang, HEADINGS["de"])
     lines = [f"# {h['title']}: {title}", "", f"## {h['events']}", ""]
     for e in ordered(d.get("events", [])):
-        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", e.get("date", "")):
+        if not is_date(e.get("date", "")):
             raise ValueError(f"Invalid date: {e.get('date')!r}")
         if e.get("type") not in TYPES:
             raise ValueError(f"Invalid type: {e.get('type')!r}")
         time = e.get("time", "")
-        if time and not re.fullmatch(r"\d{2}:\d{2}", time):
+        if time and not re.fullmatch(TIME, time):
             raise ValueError(f"Invalid time: {time!r}")
         kind = TYPE_NAMES.get(lang, TYPE_NAMES["de"])[e["type"]]
         head = " ".join(filter(None, [e["date"], time])) + " · " + kind
         event_title = clean_title(e.get("title"))
         lines.append(f"### {head}" + (f" · {event_title}" if event_title else ""))
-        text = str(e.get("text", "")).strip()
-        if text:  # lines starting with # would otherwise break the structure as headings
-            lines.append(re.sub(r"^#", r"\\#", text, flags=re.M))
+        text = escape(e.get("text"), HEADING)
+        if text:
+            lines.append(text)
         lines.append("")
     for key in ("preparation", "notes"):
-        content = str(d.get(key, "")).strip()
+        content = escape(d.get(key), SECTION)
         lines += [f"## {h[key]}", ""] + ([content, ""] if content else [])
     return "\n".join(lines).rstrip() + "\n"
 
@@ -161,22 +192,17 @@ def ghosted(phase, s, today=None):
 
 def eml(raw, prof=None):
     """.eml text or raw bytes (e.g. from Thunderbird) -> fields of a mail event."""
-    parser = email.message_from_bytes if isinstance(raw, bytes) else email.message_from_string
-    msg = parser(raw, policy=email.policy.default)
-    try:
-        dt = parsedate_to_datetime(msg["date"]).astimezone()
-        day, time = dt.date().isoformat(), dt.strftime("%H:%M")
-    except (TypeError, ValueError):
-        day, time = date.today().isoformat(), ""
+    raw = (raw if isinstance(raw, bytes) else raw.encode()).replace(b"\r\n", b"\n")
+    msg = email.message_from_bytes(raw, policy=email.policy.default)
+    dt, headers = thunderbird.head(raw)  # as in the index, else a logged mail would be offered again
+    day, time = dt.astimezone().strftime("%Y-%m-%d %H:%M").split() if dt else (date.today().isoformat(), "")
     body = msg.get_body(preferencelist=("plain", "html"))
-    text = body.get_content() if body else ""
-    if body is not None and body.get_content_type() == "text/html":
-        text = re.sub(r"<[^>]+>", " ", re.sub(r"<(br|/p|/div)[^>]*>", "\n", text, flags=re.I))
+    text = thunderbird.part_text(body).replace("\r\n", "\n") if body is not None else ""
     text = re.sub(r"\n\s*\n\s*\n+", "\n\n", text).strip()
-    sender, to = str(msg["from"] or ""), str(msg["to"] or "")
+    sender, to, subject = (thunderbird._h(headers, k) for k in ("from", "to", "subject"))
     outgoing = userprofile.own_mail(prof or {}, sender)  # own address or own name as sender
     head = f"From: {sender}\nTo: {to}" if sender or to else ""
-    return {"date": day, "time": time, "type": "mail_out" if outgoing else "mail_in", "title": clean_title(msg["subject"]),
+    return {"date": day, "time": time, "type": "mail_out" if outgoing else "mail_in", "title": clean_title(subject),
             "text": (head + "\n\n" + text).strip()}
 
 
@@ -246,7 +272,12 @@ SUBJECT: <subject line>
 === LOG ===
 {log}
 """
-EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+
+
+def addresses(e, header):
+    """Addresses in the From or To line at the start of a logged mail."""
+    m = re.search(rf"^{header}:(.*)$", e["text"].split("\n\n", 1)[0], re.M)
+    return EMAIL.findall(m.group(1)) if m else []
 
 
 def contact_mail(letter_text, d):
@@ -256,7 +287,7 @@ def contact_mail(letter_text, d):
     if not found:
         for e in d["events"]:
             if e["type"] == "mail_in":
-                found = [a for a in EMAIL.findall(e["text"].split("\n\n", 1)[0]) if not re.search(r"no.?reply", a, re.I)][:1]
+                found = [a for a in addresses(e, "From") if not re.search(r"no.?reply", a, re.I)][:1]
                 if found:
                     break
     return found[0] if found else ""
@@ -343,13 +374,23 @@ def ics(entries, lang="de"):
 # Matched without AI: the sender or recipient domain of known contacts, or the company name in subject, addresses or text.
 GENERIC_DOMAINS = re.compile(r"(?:^|\.)(?:gmail|googlemail|outlook|hotmail|live|yahoo|gmx|web|bluewin|icloud|me|proton|protonmail|"
                              r"jobs|jobup|linkedin|indeed|xing|stepstone|join|personio|smartrecruiters|greenhouse|lever|workday|myworkday)\.[a-z.]+$")
-LEGAL = re.compile(r"&\s*cie\.?|\((.*?)\)|\b(?:ag|gmbh|sa|sagl|ltd|inc|llc|kg|schweiz|switzerland)\b\.?")
+LEGAL = re.compile(r"&\s*(?:cie|co)\b\.?|\((.*?)\)|\b(?:ag|gmbh|sa|sagl|ltd|inc|llc|kg|schweiz|switzerland)\b\.?")
+# "leider" and "unfortunately" alone say nothing (no slot free on Monday): only in the same sentence as one of these
+_SORRY = r"(?:leider|unfortunately|regret)"
+_REFUSAL = (r"(?:\bnein\b|mitteilen|absag|\bander(?:e|en|er|em)? (?:kandidat|bewerb|person|entschieden)|anderweitig|gegen (?:sie|ihre|eine)\b|"
+            r"besetzt|(?:stelle|position)\b[^.!?]{0,60}vergeben|engere[nr]? (?:aus)?wahl|\bprofil\b|anforderung|"
+            r"nicht (?:erfolgreich|uberzeug|geklappt|gereicht|in betracht|in frage|weiter)|keine? (?:zusage|positive)|"
+            r"inform you|not (?:be )?(?:selected|successful|shortlisted|mov|proceed|progress|consider)|unsuccessful|unable to (?:proceed|progress|move|consider)|"
+            r"offer you (?:a|the|this) (?:position|role|job)|another (?:candidate|applicant)|other applicants|been filled|not a (?:good )?(?:match|fit))")
 # folded text (lower case, no accents) -> phase; the first that matches wins, None means: no phase change
-PHASE_HINTS = (("rejected", r"leider|absage|nicht (?:weiter )?berucksichtig|anderen? (?:kandidat|bewerber)|unfortunately|regret|"
+PHASE_HINTS = (("rejected", rf"(?:^|[.!?])(?=[^.!?]*{_SORRY})[^.!?]*{_REFUSAL}|absage|nicht (?:weiter )?berucksichtig|anderen? (?:kandidat|bewerber)|"
                           r"not (?:to )?(?:move|proceed|continue)|other candidates"),
                ("offer", r"arbeitsvertrag|vertragsangebot|job offer|offer letter|employment contract"),
+               # clear confirmations name the interview only as a possible next step, unless the same sentence invites
+               (None, r"eingangsbestatigung|(?:bewerbung[^.!?]{0,60}(?:eingegangen|erhalten)|(?:eingang|erhalt) (?:ihrer|deiner) bewerbung|received your application|"
+                      r"application (?:has been|was) received)(?![^.!?]*(?:einlad|laden|invit))"),
                ("interview", r"einladung|vorstellungsgesprach|interview|kennenlernen|invitation|invite you"),
-               (None, r"eingangsbestatigung|eingegangen|erhalten|verify your e-?mail|confirm your e-?mail|e-?mail-?adresse bestatigen|bestatigen sie ihre|passwor[dt]|account|konto|received your application|thank you for (?:your )?appl"))
+               (None, r"eingegangen|erhalten|verify your e-?mail|confirm your e-?mail|e-?mail-?adresse bestatigen|bestatigen sie ihre|passwor[dt]|account|konto|received your application|thank you for (?:your )?appl"))
 
 
 def fold(s):
@@ -365,27 +406,57 @@ def suggest_phase(text):
     return "replied"
 
 
-def mail_keys(company, letter_text, d):
-    """Company name without legal form (folded, at least 3 letters) and the mail domains of known contacts."""
-    name = " ".join(LEGAL.sub(" ", fold(company)).split())
+def mail_keys(company, letter_text, d, prof=None):
+    """Company name without legal form (folded, at least 3 letters) and the mail domains of known contacts (without the user's own)."""
+    name = re.sub(r"\W+$", "", " ".join(LEGAL.sub(" ", fold(company)).split()))
     m = re.search(r"^\*\*(?:Kontakt|Contact):\*\*(.*)$", letter_text, re.M)
     addrs = EMAIL.findall(m.group(1)) if m else []
     for e in d["events"]:
         if e["type"] in ("mail_in", "mail_out"):
-            addrs += EMAIL.findall(e["text"].split("\n\n", 1)[0])
-    domains = {a.split("@")[1].lower() for a in addrs} - {""}
+            addrs += addresses(e, "From" if e["type"] == "mail_in" else "To")  # the other side only: the user may have several addresses
+    domains = {a.split("@")[1].lower() for a in addrs} - {(prof or {}).get("email", "").lower().partition("@")[2]}
     return (name if len(name) >= 3 else ""), {x for x in domains if not GENERIC_DOMAINS.search(x)}
+
+
+_NO_WORD = {i: " " for i in range(128) if not re.match(r"\w", chr(i))}
+_FOUND = (None, {})  # (words of the company names, id of a mail -> (mail, those it contains)): the next request only reads new mails
+
+
+def related(mails, apps, prof=None):
+    """For each application (company, letter_text, log, since) the few mails new_mails has to look at. One pass over the
+    words of all mails: searching every mail for every application takes minutes with a big mailbox."""
+    global _FOUND
+    by_word, by_domain, out = {}, {}, [[] for _ in apps]
+    for i, (company, letter_text, d, _) in enumerate(apps):
+        name, domains = mail_keys(company, letter_text, d, prof)
+        if name:
+            by_word.setdefault(max(name.translate(_NO_WORD).split(), key=len), []).append(i)
+        for x in domains:
+            by_domain.setdefault(x, []).append(i)
+    words, since = frozenset(by_word), min((a[3] for a in apps), default="")
+    before, hits = _FOUND, {}
+    old = before[1] if before[0] == words else {}
+    for m in mails:
+        if m["date"] < since:
+            break
+        known = old.get(id(m))
+        found = known[1] if known and known[0] is m else words.intersection(m["search"].translate(_NO_WORD).split()) or ()
+        hits[id(m)] = (m, found)
+        if found or not by_domain.keys().isdisjoint(m["domains"]):
+            for i in {i for w in found for i in by_word[w]} | {i for x in m["domains"] for i in by_domain.get(x, ())}:
+                out[i].append(m)
+    _FOUND = (words, hits)
+    return out
 
 
 def new_mails(mails, company, letter_text, d, since="", prof=None, limit=10):
     """Mails from the Thunderbird index (newest first) since sending that probably belong to this application and are
     not in the log yet, each with the phase it suggests ("" for own mails and confirmations)."""
     prof = prof or {}
-    name, domains = mail_keys(company, letter_text, d)
-    domains -= {prof.get("email", "").lower().partition("@")[2]}
+    name, domains = mail_keys(company, letter_text, d, prof)
     if not name and not domains:
         return []
-    word = re.compile(rf"\b{re.escape(name)}\b") if name else None
+    word = re.compile(rf"(?<!\w){re.escape(name)}(?!\w)") if name else None
     have = {(e["date"], e["time"], e["title"]) for e in d["events"]}
     out = []
     for m in mails:
@@ -393,8 +464,7 @@ def new_mails(mails, company, letter_text, d, since="", prof=None, limit=10):
             break
         if (m["date"], m["time"], clean_title(m["subject"])) in have:
             continue
-        ds = {a.split("@")[1].lower() for a in EMAIL.findall(m["from"] + " " + m.get("to", ""))}
-        if ds & domains or (word and word.search(m["search"])):
+        if not domains.isdisjoint(m["domains"]) or (word and name in m["search"] and word.search(m["search"])):
             out.append({**{k: m[k] for k in ("token", "date", "time", "folder", "from", "subject")},
                         "phase": "" if userprofile.own_mail(prof, m["from"]) else suggest_phase(m["search"])})
             if len(out) >= limit:
@@ -403,6 +473,7 @@ def new_mails(mails, company, letter_text, d, since="", prof=None, limit=10):
 
 
 if __name__ == "__main__":  # self-test: round trip Markdown <-> data, both languages, .eml
+    from datetime import datetime, timezone
     d = {"events": [{"date": "2026-11-10", "time": "", "type": "status", "title": "Abgeschickt", "text": ""},
                     {"date": "2026-11-12", "time": "14:30", "type": "mail_in", "title": "Einladung · Gespräch",
                      "text": "Hallo\n# no heading\n## Notizen\nLine"}],
@@ -415,20 +486,70 @@ if __name__ == "__main__":  # self-test: round trip Markdown <-> data, both lang
         assert r["events"][0]["type"] == "mail_in" and r["preparation"] == "### Questions\n- Why us?" and r["notes"] == "free", r
         assert parse(render("x", r, lang)) == r
     assert "### 2026-11-12 14:30 · Mail in · " in render("x", d, "en") and "## Events" in render("x", d, "en")
+    import random
+    rnd = random.Random(1)  # whatever stands in the texts comes back, in both languages
+    nasty = ["## Events", "## Ereignisse", "## Notes", "## Notizen  ", "## Preparation", "## Vorbereitung", "## Notes on salary", "\\## Notes", "\\\\## Notizen", "# x", "\\# x",
+             "```", "~~~", "", "### 2026-11-12 14:30 · Mail in · fake", "### 2026-11-12 9:30 · Call", "# Log: x", "text · dot", "  ## Notes", "---", "ü €"]
+    clean = lambda: "\n".join(rnd.choices(nasty, k=rnd.randint(0, 7))).strip()
+    for i in range(3000):
+        lang = ("de", "en")[i % 2]
+        d = {"events": [{"date": f"2026-11-{20 - n}", "time": "", "type": rnd.choice(TYPES), "title": "t", "text": clean()} for n in range(rnd.randint(0, 3))],
+             "preparation": clean(), "notes": clean(), "lang": lang}
+        assert parse(render("x", d, lang)) == d, (d, render("x", d, lang))
+        lines = render("x", d, lang).splitlines()  # edited by hand: no line gets lost, and the second save changes nothing
+        lines.insert(rnd.randint(1, len(lines)), "mine")
+        lines.insert(rnd.randint(1, len(lines)), rnd.choice(nasty))
+        p = parse("\n".join(lines))
+        assert parse(render("x", p, p["lang"])) == p and "mine" in str(p), (lines, p)
+    assert parse(render("x", {"notes": "a\r\n## Events\r\nb\r## Notes"}))["notes"] == "a\n## Events\nb\n## Notes"
+    p = parse("\ufeff# Log: A\n\nintro\n\n## Events\n\nlead\n\n### 2026-11-20 9:30 · Appointment · Interview\nat 10\n\n### 2026-11-19 · Call · Anna\nhi\n\n### 2026-11-31 · Note · typo\n\n"
+              "## Preparation\np\n\n## Notes\nmine\n## Events\nmeetup friday\n")
+    assert [(e["time"], e["type"], e["title"], e["text"]) for e in p["events"]] == [("09:30", "appointment", "Interview", "at 10"), ("", "note", "Call: Anna", "hi\n\n### 2026-11-31 · Note · typo")], p
+    assert (p["preparation"], p["notes"], p["lang"]) == ("p", "intro\n\nlead\n\nmine\n## Events\nmeetup friday", "en") and parse(render("A", p, "en")) == p, p
+    assert parse("# Verlauf: A\n\n## Ereignisse\n\n## Notizen\n\n## Notes on salary\n")["lang"] == "de"
+    old = "# Log: A\n\n## Events\n\n### 2026-11-12 14:30 · Mail in · Hi\nFrom: a@b.ch\n\n\\# x\n\\## Notes\n\n## Preparation\n\n### Q\n# y\n\n## Notes\n\n\\# z\n"  # written before 0.8.3
+    assert parse(old) == {"events": [{"date": "2026-11-12", "time": "14:30", "type": "mail_in", "title": "Hi", "text": "From: a@b.ch\n\n# x\n## Notes"}],
+                          "preparation": "### Q\n# y", "notes": "\\# z", "lang": "en"} and render("A", parse(old), "en") == old, parse(old)
     assert eml("From: Max Muster <max@x.ch>\nSubject: A\n\nx", {"email": "max@x.ch"})["type"] == "mail_out"
     m = eml("From: Anna <anna@firma.ch>\nTo: max@x.ch\nSubject: Invitation\nDate: Thu, 12 Nov 2026 14:30:00 +0100\n"
             "Content-Type: text/plain; charset=utf-8\n\nHello\n")
     assert m["type"] == "mail_in" and m["date"] == "2026-11-12" and m["title"] == "Invitation" and "Hello" in m["text"], m
+    body8 = "Grüsse aus Zürich, 100 €"
+    for charset, data in (("utf-8", body8.encode()), ("x-unknown", body8.encode()), ("windows-1252", body8.encode("cp1252"))):
+        m = eml(b"From: Anna <a@b.ch>\r\nSubject: Gr\xc3\xbcsse\r\nContent-Type: text/plain; charset=" + charset.encode() + b"\r\nContent-Transfer-Encoding: 8bit\r\n\r\nline1\r\n" + data)
+        assert m["text"] == "From: Anna <a@b.ch>\nTo: \n\nline1\n" + body8 and m["title"] == "Grüsse", (charset, m)
+    raw = (b"From: a@b.ch\nSubject: S\nDate: Thu, 12 Nov 2026 19:09:00 -0000\nContent-Type: text/html\n\n<style>p{color:red}</style><p>M&uuml;ller AG l&auml;dt Sie zum "
+           b"Vorstellungsgespr&auml;ch ein</p>")
+    m, i = eml(raw), thunderbird._parse(raw, 0, 0, "x", datetime.fromtimestamp(0, timezone.utc))
+    assert (m["date"], m["time"], m["title"]) == (i["date"], i["time"], i["subject"]) and m["text"].endswith("\n\nMüller AG lädt Sie zum Vorstellungsgespräch ein"), (m, i)
+    assert [x["phase"] for x in new_mails([i], "Müller AG", "", {"events": []})] == ["interview"]
     s = summary({"events": [{"date": "2099-01-01", "time": "09:00", "type": "appointment", "title": "G", "text": ""}]}, "2026-11-01")
     assert s["next"]["date"] == "2099-01-01" and s["last"] == "2026-11-01", s
     assert contact_mail("**Kontakt:** Anna Muster, anna@firma.ch", {"events": []}) == "anna@firma.ch"
-    assert contact_mail("**Kontakt:** keiner", {"events": [{"type": "mail_in", "text": "From: x <noreply@jobs.ch>\n\nHi"},
+    assert contact_mail("**Kontakt:** keiner", {"events": [{"type": "mail_in", "text": "From: x <noreply@jobs.ch>\nTo: me@x.ch\n\nHi"},
                                                          {"type": "mail_in", "text": "From: HR <hr@firma.ch>\n\nHi"}]}) == "hr@firma.ch"
     assert suggest_phase("Leider müssen wir Ihnen mitteilen") == "rejected" and suggest_phase("Einladung zum Vorstellungsgespräch") == "interview"
     assert suggest_phase("Wir haben Ihre Bewerbung erhalten") == "" and suggest_phase("Rückfrage zu Ihrem Lebenslauf") == "replied"
+    for text, phase in (("Leider nein", "rejected"), ("Ihre Bewerbung konnten wir leider nicht berücksichtigen", "rejected"), ("Die Stelle ist leider bereits besetzt", "rejected"),
+                        ("Ihre Bewerbung haben wir erhalten. Leider haben wir uns für eine andere Person entschieden.", "rejected"),
+                        ("Unfortunately, we have decided to move forward with another candidate", "rejected"), ("We regret to inform you", "rejected"),
+                        ("Thank you for your application. Unfortunately you were not selected for an interview.", "rejected"),
+                        ("Bewerbung ist eingegangen. Passt Ihr Profil, laden wir Sie zu einem Vorstellungsgespräch ein", ""),
+                        ("We have received your application. If it fits, we will invite you to an interview.", ""),
+                        ("Wir haben Ihre Bewerbung erhalten und laden Sie zum Vorstellungsgespräch ein", "interview"),
+                        ("Thank you for your application. We would like to invite you to an interview", "interview"),
+                        ("Einladung zum Vorstellungsgespräch. Bitte wählen Sie einen Termin. Leider ist am Montag kein Termin frei.", "interview"),
+                        ("Einladung zum Interview: leider ist Montag schon weg, bitte einen anderen Tag wählen", "interview")):
+        assert suggest_phase(text) == phase, (text, suggest_phase(text))
+    for company, name in (("Bank Julius Bär & Co. AG", "bank julius bar"), ("Müller GmbH & Co. KG", "muller"), ("Yahoo!", "yahoo"), ("Foo S.A.", "foo s.a")):
+        assert mail_keys(company, "", {"events": []})[0] == name, mail_keys(company, "", {"events": []})
+        hit = {"token": "", "date": "2026-11-14", "time": "", "folder": "", "from": "", "subject": "", "domains": [], "search": fold(f"Ihre Bewerbung bei {company} in Bern")}
+        assert len(new_mails(related([hit], [(company, "", {"events": []}, "")])[0], company, "", {"events": []})) == 1, company
+    both = {"events": [{"type": "mail_in", "text": "From: a@nordwind.example\nTo: max@muster-privat.ch\n\nx"}, {"type": "mail_out", "text": "From: max@muster-privat.ch\nTo: b@sudwind.example\n\nx"}]}
+    assert mail_keys("", "", both)[1] == {"nordwind.example", "sudwind.example"}
     assert mail_keys("Nordwind Systems AG", "**Kontakt:** hr@nordwind.example, x@gmail.com", {"events": []}) == ("nordwind systems", {"nordwind.example"})
     mail = lambda day, frm, subj, text, to="me@x.ch": {"token": day + subj, "date": day, "time": "10:00", "folder": "INBOX", "from": frm,
-                                                       "to": to, "subject": subj, "search": fold(f"{subj} {frm} {to} {text}")}
+                                                       "to": to, "subject": subj, "domains": thunderbird.domains(frm, to), "search": fold(f"{subj} {frm} {to} {text}")}
     box = [mail("2026-11-14", "Anna <anna@nordwind.example>", "Termin", "Einladung zum Interview"),
            mail("2026-11-13", "jobs.ch <noreply@jobs.ch>", "Bewerbung", "Ihre Bewerbung bei Nordwind Systems ist eingegangen"),
            mail("2026-11-12", "Shop <news@shop.ch>", "Sale", "nothing about nordwindsurfing"),
@@ -437,6 +558,10 @@ if __name__ == "__main__":  # self-test: round trip Markdown <-> data, both lang
     log = {"events": [{"date": "2026-11-11", "time": "10:00", "title": "Bewerbung", "type": "mail_out", "text": ""}]}
     hits = new_mails(box, "Nordwind Systems AG", "**Kontakt:** hr@nordwind.example", log, "2026-11-10", {"email": "me@x.ch"})
     assert [(h["subject"], h["phase"]) for h in hits] == [("Termin", "interview"), ("Bewerbung", "")], hits
+    apps = [("Nordwind Systems AG", "**Kontakt:** hr@nordwind.example", log, "2026-11-10"), ("Andere GmbH", "", {"events": []}, "")]
+    for _ in range(2):  # the second time from _FOUND
+        near = related(box, apps, {"email": "me@x.ch"})
+        assert near[1] == [] and len(near[0]) < len(box) and new_mails(near[0], *apps[0], {"email": "me@x.ch"}) == hits, near
     logged = parse(render("x", {"events": [{"date": "2026-11-14", "time": "10:00", "type": "mail_in", "title": "A ·  B", "text": ""}]}))
     assert not new_mails([mail("2026-11-14", "Anna <anna@nordwind.example>", "A ·  B", "")], "Nordwind", "", logged), logged  # stored as "A - B"
     cal = ics([("A, B AG", {"date": "2026-11-20", "time": "10:00", "type": "appointment", "title": "Gespräch"}), ("C", {"date": "2026-11-21", "time": "", "type": "deadline", "title": ""})])

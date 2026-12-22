@@ -11,6 +11,7 @@
 
 Nothing touches your own data or settings: data folder and config folder are temporary (--keep leaves them).
 """
+import base64
 import io
 import json
 import os
@@ -402,6 +403,57 @@ def evolution_test(a, tmp):
     a.call("/api/settings", {"mail_app": "thunderbird"})
 
 
+def mail_tests(a, data, tmp):
+    """Mails and logs of sent applications: "no reply" after a long silence, logs edited by hand, .eml files."""
+    from concurrent.futures import ThreadPoolExecutor
+    from datetime import date, timedelta
+    day = lambda n: (date.today() - timedelta(days=n)).isoformat()
+    names = {c: f"applications/{c} AG/letter_{c}.md" for c in ("Nordlicht", "Stille", "Handarbeit")}
+    logs = {c: data / p.replace("letter_", "log_") for c, p in names.items()}
+    for c, rel in names.items():
+        (data / rel).parent.mkdir()
+        (data / rel).write_text(LETTER_DE.replace("Muster AG", c + " AG").replace("anna.beispiel@example.com", ""), "utf-8")
+        a.call("/api/letters")
+        a.call("/api/letter", {"path": rel, "status": "sent"})
+        logs[c].write_text(f"# Verlauf: {c}\n\n## Ereignisse\n\n### {day(35)} · Status · Abgeschickt\n", "utf-8")
+    logs["Handarbeit"].write_text(f"# Verlauf: x\n\n## Ereignisse\n\nvon Hand\n\n### {day(35)} 9:30 · Anruf · Anna\nText\n", "utf-8")
+    state = data / "applications" / "_review" / "state.json"
+
+    def silent():  # sent 35 days ago
+        s = json.loads(state.read_text("utf-8"))
+        for rel in names.values():
+            s[rel].update(since=day(35), phase="sent")
+        state.write_text(json.dumps(s), "utf-8")
+    silent()
+    prof = tmp / "home" / ("Library/Thunderbird" if sys.platform == "darwin" else ".thunderbird")
+    (prof / "p/ImapMail/x").mkdir(parents=True)
+    (prof / "profiles.ini").write_text("[Profile0]\nPath=p\nIsRelative=1\nDefault=1\n")
+    (prof / "p/ImapMail/x/jobs.ch").write_text(f"From - Thu Nov 12 10:00:00 2026\nFrom: hr@firma.example\nSubject: Einladung zum Interview\nDate: {formatdate(time.time() - 10 * 86400)}\n"
+                                               "Message-ID: <n@x>\n\nNordlicht AG\n\n", "utf-8")
+    code = "import json, sys; from pathlib import Path; import server; server.set_root(sys.argv[1]); server.thunderbird_mails = lambda: None; print(json.dumps(server.pipeline_list()))"
+    r = subprocess.run([sys.executable, "-c", code, str(data)], cwd=APP, capture_output=True, text=True, env={**os.environ, "APPLICATION_BOARD_CONFIG": tempfile.mkdtemp(dir=tmp)})
+    check("no \"no reply\" while the mails are still being read", r.returncode == 0 and {i["phase"] for i in json.loads(r.stdout) if i["path"] in names.values()} == {"sent"}
+          and "30+" not in logs["Stille"].read_text("utf-8"), (r.stdout, r.stderr[-600:]))
+    with ThreadPoolExecutor(8) as pool:
+        lists = list(pool.map(lambda _: a.call("/api/pipeline"), range(8)))
+    check("pipeline loads with a log edited by hand", all(isinstance(x, list) for x in lists), lists[0])
+    pipe = {i["path"]: i for i in lists[0]} if isinstance(lists[0], list) else {}
+    new = pipe.get(names["Nordlicht"], {})
+    check("a new mail prevents \"no reply\"", new.get("phase") == "sent" and [m["phase"] for m in new["mails"]] == ["interview"] and "30+" not in logs["Nordlicht"].read_text("utf-8"), new)
+    check("\"no reply\" is logged once, also with parallel requests", pipe.get(names["Stille"], {}).get("phase") == "no_reply"
+          and [logs[c].read_text("utf-8").count("(30+)") for c in ("Stille", "Handarbeit")] == [1, 1], logs["Stille"].read_text("utf-8"))
+    log = a.call("/api/log?path=" + urllib.parse.quote(names["Handarbeit"]))
+    saved = a.call("/api/log", {"path": names["Handarbeit"], **{k: log[k] for k in ("mtime", "events", "preparation", "notes")}})
+    text = logs["Handarbeit"].read_text("utf-8")
+    check("a log edited by hand keeps its text when it is saved", "mtime" in saved and f"### {day(35)} 09:30 · Notiz · Anruf: Anna\nText" in text and "von Hand" in text, (saved, text))
+    raw = "From: HR <hr@firma.example>\r\nSubject: Bewerbung\r\nContent-Type: text/plain; charset=iso-8859-1\r\nContent-Transfer-Encoding: 8bit\r\n\r\nGrüsse aus Zürich. Leider nein.\r\n".encode("latin-1")
+    ev = a.call("/api/eml", {"data": base64.b64encode(raw).decode()})
+    check("mail file read as bytes, with the phase it suggests", ev.get("text", "").endswith("\n\nGrüsse aus Zürich. Leider nein.") and ev.get("phase") == "rejected", ev)
+    shutil.rmtree(prof)
+    for rel in names.values():
+        shutil.rmtree((data / rel).parent)
+
+
 def demo_folder(tmp):
     data = tmp / "data"
     shutil.copytree(APP / "example" / "de", data)
@@ -646,6 +698,7 @@ def run_api(a, data, tmp):
           and a.call("/api/settings", {"mail_app": "nonsense"}).get("_status") == 400)
     if os.name != "nt":
         evolution_test(a, tmp)
+        mail_tests(a, data, tmp)
     gone = a.base + "/no-such-posting"  # the board itself answers 404: a posting that is gone
     (data / "applications" / "_jobsearch" / "jobsearch_2026-01-03.md").write_text(f"# Stellensuche\n\n## A, passt direkt\n\n### Dev bei Weg AG, Ort\n- **Link:** {gone}\n- **Wertung:** 9/10\n", "utf-8")
     a.call("/api/search/check", {"name": "jobsearch_2026-01-03"})

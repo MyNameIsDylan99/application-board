@@ -129,6 +129,8 @@ try {
   await ev(`document.querySelector('#aPhase [data-ph="offer"]').click()`); await sleep(900);
   check("a click on a step sets the phase", await ev(`pitems.find(i => i.path === dossier.path).phase === "offer" && document.querySelector("#aPhase .on").dataset.ph === "offer"`));
   await ev(`document.querySelector('#aPhase [data-ph="interview"]').click()`); await sleep(900);
+  await ev(`importEml(new File([Uint8Array.from("From: a@b.ch\\nSubject: x\\nContent-Type: text/plain; charset=iso-8859-1\\nContent-Transfer-Encoding: 8bit\\n\\nZ\u00fcrich", c => c.charCodeAt(0))], "l1.eml"))`); await sleep(400);
+  check("a mail file in ISO-8859-1 keeps its umlauts", await ev(`document.querySelector("#aForm").text.value.endsWith("Z\u00fcrich")`), await ev(`document.querySelector("#aForm").text.value`));
   await ev(`importEml(new File(["From: a@b.ch\\nTo: c@d.ch\\nSubject: Hallo\\nDate: Mon, 01 Jun 2026 10:00:00 +0200\\n\\nText"], "x.eml"))`); await sleep(400);
   check("a mail file fills the by-hand form", await ev(`(() => { const f = new FormData(document.querySelector("#aForm")); return f.get("title") === "Hallo" && f.get("type") === "mail_in" && f.get("date") === "2026-06-01"; })()`), await ev(`JSON.stringify([...new FormData(document.querySelector("#aForm"))])`));
   await ev(`(document.querySelector('#aForm [value="deadline"]').click(), document.querySelector("#aForm").requestSubmit())`); await sleep(600);

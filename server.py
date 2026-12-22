@@ -685,25 +685,23 @@ def thunderbird_mails():
 
 
 def pipeline_list():
-    out, mails, prof = [], None, userprofile.load(ROOT)
-    for it in letters():
-        if it["status"] != "sent":
-            continue
-        p = resolve(it["path"])
-        d = pipeline.read(p)
-        phase = it.get("phase") or "sent"
-        if mails is None and phase != "rejected":
-            mails = thunderbird_mails()
-        new = [] if phase == "rejected" else None if mails is None else pipeline.new_mails(mails, it["company"], p.read_text("utf-8", "replace"), d, it.get("since", ""), prof)
-        s = pipeline.summary(d, it.get("since", ""))
-        if pipeline.ghosted(phase, s):  # long silence: moved to "no reply" like a manual change, with a status entry in the log
-            phase = "no_reply"
-            with LOCK:
-                state = load_state()
-                state.setdefault(it["path"], {"status": "sent", "feedback": ""})["phase"] = phase
-                pipeline.add_event(p, log_title(p), "status", pipeline.phase_name(phase, p, lang()) + f" ({pipeline.GHOST_DAYS}+)", lang=lang())
-                save_state(state)
-            s = pipeline.summary(pipeline.read(p), it.get("since", ""))
+    out, prof, sent = [], userprofile.load(ROOT), [it for it in letters() if it["status"] == "sent"]
+    apps = [(it["company"], resolve(it["path"]).read_text("utf-8", "replace"), pipeline.read(resolve(it["path"])), it.get("since", "")) for it in sent]
+    mails = thunderbird_mails() if any(it.get("phase") != "rejected" for it in sent) else []
+    for it, (company, text, d, since), near in zip(sent, apps, pipeline.related(mails or [], apps, prof)):
+        p, phase = resolve(it["path"]), it.get("phase") or "sent"
+        new = [] if phase == "rejected" else None if mails is None else pipeline.new_mails(near, company, text, d, since, prof)
+        s = pipeline.summary(d, since)
+        if new == [] and pipeline.ghosted(phase, s):  # long silence: moved to "no reply" like a manual change, with a status entry in the log
+            with LOCK:  # checked again: another request may have done it, or changed the log or the phase
+                state, d = load_state(), pipeline.read(p)
+                entry, s = state.get(it["path"], {}), pipeline.summary(d, since)
+                phase = entry.get("phase") or "sent"
+                if entry.get("status") == "sent" and pipeline.ghosted(phase, s) and not pipeline.new_mails(near, company, text, d, since, prof):
+                    phase = entry["phase"] = "no_reply"
+                    pipeline.add_event(p, log_title(p), "status", pipeline.phase_name(phase, p, lang()) + f" ({pipeline.GHOST_DAYS}+)", lang=lang())
+                    save_state(state)
+                    s = pipeline.summary(pipeline.read(p), since)
         out.append({**{k: it.get(k) for k in ("path", "company", "title", "link", "score", "note", "since", "files", "check")},
                     "phase": phase, "mails": new, **s})
     return out
@@ -1473,9 +1471,9 @@ def post_eml(q, body):
         token = str(body["token"])
         raw = next((c for c in (penguinmail, mailapps.OUTLOOK, mailapps.EVOLUTION, mailapps.APPLE) if token.startswith(c.PREFIX)), thunderbird).raw(token)
     else:
-        raw = str(body["raw"])[:2_000_000]
+        raw = base64.b64decode(str(body["data"]), validate=True)[:2_000_000]  # the bytes: only the mail knows its charset
     ev = pipeline.eml(raw, userprofile.load(ROOT))
-    return {**ev, "phase": pipeline.suggest_phase(ev["title"] + "\n" + ev["text"]) if ev["type"] == "Mail rein" else ""}
+    return {**ev, "phase": pipeline.suggest_phase(ev["title"] + "\n" + ev["text"]) if ev["type"] == "mail_in" else ""}
 
 
 def post_log(q, body):
