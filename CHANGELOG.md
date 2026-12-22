@@ -12,6 +12,7 @@ Fixes from an audit of the whole code.
 - Dialogs, lists and fields work with keyboard and screen readers, and text on the accent colour is readable in every theme.
 - Create PDF: more date forms, and LibreOffice is stopped when it hangs.
 - Updates: a failed update puts the old files back.
+- Windows setup: while Claude Desktop uses the board, setup asks to quit it and leaves the installed version untouched, also when setup is cancelled.
 
 ## 0.8.2
 

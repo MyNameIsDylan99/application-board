@@ -166,8 +166,14 @@ def windows(tmp, out):
     iscc = os.environ.get("ISCC") or shutil.which("iscc") or r"C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
     subprocess.run([iscc, "/Qp", f"/DVersion={VERSION}", f"/DFiles={files}", f"/DOut={out}", str(HERE / "windows.iss")], check=True)
     setup, target = out / f"Application-Board-{VERSION}-Windows-Setup.exe", tmp / "Installed Board"
-    subprocess.run([str(setup), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", f"/DIR={target}"], check=True)
-    smoke([str(target / "python" / "python.exe"), str(target / "app" / "server.py")], target)
+    install, python = [str(setup), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", f"/DIR={target}"], target / "python" / "python.exe"
+    subprocess.run(install, check=True)
+    with subprocess.Popen([str(python), "-c", "input()"], stdin=subprocess.PIPE) as claude:  # an update while Claude uses the MCP server
+        refused = subprocess.run(install).returncode
+        claude.communicate(b"\n")
+    assert refused and python.is_file() and (target / "app" / "server.py").is_file(), f"setup ended with {refused} while python.exe was running"
+    subprocess.run(install, check=True)
+    smoke([str(python), str(target / "app" / "server.py")], target)
     subprocess.run([str(target / "unins000.exe"), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"], check=True)
     for _ in range(60):  # the uninstaller goes on in a copy of itself
         if not (target / "app").exists():

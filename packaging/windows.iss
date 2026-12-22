@@ -56,16 +56,26 @@ Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\app\server.py"" --ope
 Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\app\server.py"" --quit"; RunOnceId: "QuitBoard"
 
 [Code]
+{ Windows opens a running program for reading only. Opening changes nothing, so the installed version still works when setup is cancelled }
+function InUse(const Name: String): Boolean;
+begin
+  Result := False;
+  if FileExists(Name) then
+    try
+      TFileStream.Create(Name, fmOpenReadWrite).Free;
+    except
+      Result := True;
+    end;
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Code: Integer;
-  Python: String;
 begin
   if FileExists(ExpandConstant('{app}\app\server.py')) then
     Exec(ExpandConstant('{app}\python\pythonw.exe'), ExpandConstant('"{app}\app\server.py" --quit'), '', SW_HIDE, ewWaitUntilTerminated, Code);
   Result := '';
-  { python.exe runs the MCP server for Claude. Windows can rename a running program but not delete it, and [InstallDelete] removes this one anyway }
-  Python := ExpandConstant('{app}\python\python.exe');
-  if FileExists(Python) and not DeleteFile(Python) then
+  { python.exe runs the MCP server for Claude }
+  if InUse(ExpandConstant('{app}\python\python.exe')) then
     Result := CustomMessage('CloseClaude');
 end;
