@@ -1,0 +1,18 @@
+[
+  ["https://acme.com/careers/job?gh_jid=1", "https://acme.com/careers/job?gh_jid=1"],
+  ["https://www.Acme.com/careers/job/?utm_source=x&gh_jid=2&gh_src=abc#apply", "https://acme.com/careers/job?gh_jid=2"],
+  ["https://acme.com/job?b=2&a=1", "https://acme.com/job?a=1&b=2"],
+  ["http://acme.com/job?a=1&&UTM_Medium=mail&b=2", "https://acme.com/job?a=1&b=2"],
+  ["https://acme.com/jobs/7/?utm_source=x&trk=y&refId=z&fbclid=1&source=li", "https://acme.com/jobs/7"],
+  ["https://acme.com/jobs/7", "https://acme.com/jobs/7"],
+  ["https://acme.com/job?ref=J-12&q=K%C3%B6ln+Z%C3%BCrich", "https://acme.com/job?q=K%C3%B6ln+Z%C3%BCrich&ref=J-12"],
+  ["https://acme.com:8443/job//", "https://acme.com:8443/job"],
+  ["https://ch.linkedin.com/jobs/view/dev-at-acme-123456?position=1&pageNum=0&currentJobId=9", "https://ch.linkedin.com/jobs/view/dev-at-acme-123456"],
+  ["https://www.linkedin.com/jobs/search/?currentJobId=123456&keywords=unity", "https://linkedin.com/jobs/search?currentJobId=123456"],
+  ["https://www.jobs.ch/de/stellenangebote/detail/00000000-0000-0000-0000-000000000001/?term=dev", "https://jobs.ch/de/stellenangebote/detail/00000000-0000-0000-0000-000000000001"],
+  ["https://www.jobs.ch/de/stellenangebote/?term=dev&jobid=00000000-0000-0000-0000-000000000001", "https://jobs.ch/de/stellenangebote?jobid=00000000-0000-0000-0000-000000000001"],
+  ["https://notjobs.ch/x?id=5", "https://notjobs.ch/x?id=5"],
+  ["acme.com/job?id=5", "https://acme.com/job?id=5"],
+  ["  https://acme.com/job?id=5 ", "https://acme.com/job?id=5"],
+  ["", ""]
+]

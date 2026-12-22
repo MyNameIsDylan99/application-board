@@ -1,8 +1,8 @@
 """Job search for the board: configuration, parser of the result files, built-in pipeline (sources.py, prefilter,
 rating by an AI provider) and drafting an application from a posting.
 
-Files live in applications/_jobsearch/ (search.json, jobsearch_<date>.md, history.jsonl, postings.json); folders of the
-German layout keep their names and German keys (see layout.py). Result files are read in German and English and new
+Files live in applications/_jobsearch/ (search.json, jobsearch_<date>.md, history.jsonl, postings.json, ratings.json); folders
+of the German layout keep their names and German keys (see layout.py). Result files are read in German and English and new
 ones are written in the UI language. RV_PAUSE (seconds between requests) is for tests only.
 """
 import json
@@ -30,20 +30,23 @@ MAX_DETAILS = 60
 EFFORTS = ("low", "medium", "high", "xhigh", "max")  # claude --effort
 RUN = {"state": "idle", "log": [], "n": {}, "file": "", "mode": ""}
 _stop = threading.Event()
+_worker = {"id": None}  # thread of the running search, for stop()
+_lock = threading.Lock()
+MAX_RATINGS = 3000  # entries kept in ratings.json, the longest unseen go first
 
 # Labels of the result file per language. The parser accepts both.
 LABELS = {
     "de": {"grades": {"A": "A, passt direkt", "B": "B, lohnt einen Blick", "C": "C, Grenzfaelle", "?": "?, nicht bewertet"}, "at": " bei ", "new": "`NEU`",
            "applied": "SCHON BEWORBEN", "title": "Stellensuche", "fields": "Suchfelder", "regions": "Regionen", "sources": "Quellen",
            "result": "Ergebnis", "link": "Link", "score": "Wertung", "workload": "Pensum, Start", "pros": "Dafuer", "gaps": "Luecken",
-           "hint": "Hinweis", "pay": "Lohn", "pay_out": "Lohn {p} ausserhalb der Lohnspanne", "also": "Auch auf", "rejected": "Aussortiert", "unverifiable": "Nicht pruefbar", "folder": "Ordner", "unknown_place": "Ort unbekannt",
+           "hint": "Hinweis", "pay": "Lohn", "pay_out": "Lohn {p} ausserhalb der Lohnspanne", "also": "Auch auf", "rejected": "Aussortiert", "unverifiable": "Nicht pruefbar", "folder": "Ordner", "unknown_place": "Ort unbekannt", "company": "Firma", "place": "Ort",
            "no_gap": "keine wesentliche", "deadline": "Frist laut Portal", "radius": "Umkreis rund {km} km", "remote": ", sowie Remote",
            "none": "keine", "via": "eingebaute Suche des Boards, Bewertung per {p}", "provider": "KI-Anbieter",
            "count": "{n} Stellen", "new_since": ", davon {n} neu seit dem Lauf vom {d}", "first": " (erster Lauf, alle neu)"},
     "en": {"grades": {"A": "A, direct fit", "B": "B, worth a look", "C": "C, borderline", "?": "?, not rated"}, "at": " at ", "new": "`NEW`",
            "applied": "ALREADY APPLIED", "title": "Job search", "fields": "Fields", "regions": "Regions", "sources": "Sources",
            "result": "Result", "link": "Link", "score": "Score", "workload": "Workload, start", "pros": "Pros", "gaps": "Gaps",
-           "hint": "Note", "pay": "Pay", "pay_out": "pay {p} outside the wage range", "also": "Also on", "rejected": "Rejected", "unverifiable": "Not verifiable", "folder": "folder", "unknown_place": "place unknown",
+           "hint": "Note", "pay": "Pay", "pay_out": "pay {p} outside the wage range", "also": "Also on", "rejected": "Rejected", "unverifiable": "Not verifiable", "folder": "folder", "unknown_place": "place unknown", "company": "Company", "place": "Place",
            "no_gap": "none of note", "deadline": "deadline on the portal", "radius": "radius about {km} km", "remote": ", and remote",
            "none": "none", "via": "built-in search of the board, rated by {p}", "provider": "AI provider",
            "count": "{n} jobs", "new_since": ", {n} of them new since the run of {d}", "first": " (first run, all new)"},
@@ -51,7 +54,8 @@ LABELS = {
 # Field labels of a job entry (lower case, both languages) -> key in the API
 FIELD_KEYS = {"link": "link", "wertung": "score", "score": "score", "dafuer": "pros", "dafür": "pros", "pros": "pros",
               "luecken": "gaps", "lücken": "gaps", "gaps": "gaps", "hinweis": "hint", "note": "hint", "auch auf": "also", "also on": "also",
-              "pensum, start": "workload", "pensum": "workload", "workload, start": "workload", "workload": "workload", "lohn": "pay", "pay": "pay"}
+              "pensum, start": "workload", "pensum": "workload", "workload, start": "workload", "workload": "workload", "lohn": "pay", "pay": "pay",
+              "firma": "company", "company": "company", "ort": "place", "place": "place"}
 WAGE_TOP = 250000  # the right end of the slider: no upper limit
 SCORE_RANGE = {"A": (8, 10), "B": (5, 7), "C": (1, 4)}
 
@@ -155,6 +159,16 @@ def parse_run(text):
     return {"title": title.group(1) if title else "", "head": head, "intro": "\n\n".join(intro), "jobs": jobs, "other": other}
 
 
+def _tail(at, company, place):
+    """What follows the title in the heading of a job."""
+    return (at + company if company else "") + f", {place}"
+
+
+def one_line(v):
+    """Text for the line based result file: no line breaks (a posting could plant a heading with them), nothing for None."""
+    return " ".join(str(v or "").split())
+
+
 def parse_job(grade, block):
     first, _, rest = block.partition("\n")
     new = "`NEU`" in first or "`NEW`" in first
@@ -165,9 +179,14 @@ def parse_job(grade, block):
         title, _, r = first.rpartition(sep)
         company, _, place = r.partition(", ")
     job = {"note": grade, "title": title.strip(), "company": company.strip(), "place": place.strip(), "new": new, "link": "", "md": rest.strip()}
-    for m in re.finditer(r"^- \*\*(.+?):\*\*\s*(.+)$", rest, re.M):
-        label = m.group(1).strip().lower()
-        job[FIELD_KEYS.get(label, label)] = m.group(2).strip()
+    fields = [(m, FIELD_KEYS.get(label := m.group(1).strip().lower(), label)) for m in re.finditer(r"^- \*\*(.+?):\*\*[ \t]*(.*)$", rest, re.M)]
+    for m, key in fields:
+        job[key] = m.group(2).strip()
+        if key in ("company", "place"):  # shown above the text already
+            job["md"] = job["md"].replace(m.group(0), "", 1).strip()
+    if any(key == "company" for _, key in fields):  # old files have them only in the heading; with these lines " bei " in a title or place does no harm
+        tail = next((x for s in (" bei ", " at ") if first.endswith(x := _tail(s, job["company"], job["place"]))), "")
+        job["title"] = first.removesuffix(tail).strip()
     m = re.match(r"\s*(\d+)", job.get("score", ""))
     job["score"] = int(m.group(1)) if m else None
     job["applied"] = "SCHON BEWORBEN" in rest or "ALREADY APPLIED" in rest
@@ -246,15 +265,20 @@ def km(lat1, lon1, lat2, lon2):
     return 12742 * math.asin(math.sqrt(a))
 
 
+def _place(s):
+    """Place name for comparing: Zürich, Zuerich and Zurich are the same."""
+    return re.sub(r"([aou])e", r"\1", _norm(s))
+
+
 REMOTE = re.compile(r"remote|homeoffice|home office|ortsunabh\w*|worldwide|anywhere(?: in the world)?|weltweit")
 
 
 def region_ok(c, cfg):
     if c.get("kind") in ("feed", "ats") and not c.get("place"):
         return True  # decided once the posting is read
-    place = _norm(c.get("region") or c.get("place") or "")
+    place = _place(c.get("region") or c.get("place") or "")
     if cfg.get("remote") and REMOTE.search(place):
-        where = [_norm(x) for x in cfg.get("remote_places") or [] if x.strip()]
+        where = [_place(x) for x in cfg.get("remote_places") or [] if x.strip()]
         rest = re.sub(r"[^a-z]+", " ", REMOTE.sub(" ", place)).strip()
         if not where or not rest or any(re.search(rf"(?<![a-z]){re.escape(w)}(?![a-z])", place) for w in where):
             return True
@@ -263,7 +287,7 @@ def region_ok(c, cfg):
         if centers:  # radius around the own centers (coordinates in search.json)
             return any(km(c["lat"], c["lon"], la, lo) <= float(cfg.get("radius_km") or 60) for la, lo in centers)
     toks = set(re.findall(r"[a-z]+", place))
-    return any(_norm(o) in toks or (_norm(o) in place and len(o) > 3) for o in cfg.get("places", []))
+    return any(o in toks or (o in place and len(o) > 3) for o in map(_place, cfg.get("places", [])))
 
 
 def exclusion_hit(c, cfg):
@@ -356,17 +380,27 @@ def choices(root, cfg, n=12):
     return out
 
 
-def rate(provider, cfg, profile, c, text, cwd, prof=None, lang="de", earlier_choices=""):
-    prof = prof or userprofile.load(cwd)
+def rating_prompt(cfg, profile, prof, lang, c=None, text="", earlier_choices=""):
     r = userprofile.rules(prof)
     centers = ", ".join(z.get("name", "") for z in cfg.get("centers", []) if z.get("name")) or ", ".join(cfg.get("places", [])[:5]) or "the home town"
-    prompt = RATING_PROMPT.format(person=userprofile.person(prof), centers=centers, rules=f"- Writing rules for pros/gaps/hint:\n{r}\n" if r else "",
-                                  radius=cfg.get("radius_km", 60), remote="allowed" if cfg.get("remote") else "not wanted",
-                                  no_gap=LABELS[lang]["no_gap"], language=userprofile.LANGUAGE_NAMES.get(lang, "German"),
-                                  profile=ai.clip(profile, 12000, "search profile"), scale=cfg.get("scale", ""), source=c["source"], url=c["url"],
-                                  posting=ai.clip(text, 7000, "posting"), choices=earlier_choices)
+    return RATING_PROMPT.format(person=userprofile.person(prof), centers=centers, rules=f"- Writing rules for pros/gaps/hint:\n{r}\n" if r else "",
+                                radius=cfg.get("radius_km", 60), remote="allowed" if cfg.get("remote") else "not wanted",
+                                no_gap=LABELS[lang]["no_gap"], language=userprofile.LANGUAGE_NAMES.get(lang, "German"),
+                                profile=ai.clip(profile, 12000, "search profile"), scale=cfg.get("scale", ""), source=c["source"] if c else "", url=c["url"] if c else "",
+                                posting=ai.clip(text, 7000, "posting"), choices=earlier_choices)
+
+
+def rating_key(cfg, profile, prof, lang):
+    """Changes when a rating would no longer be the same for the same posting: profile, scale, region, rules. The wage range
+    is checked on every run anyway; the earlier choices and the model are left out, else every hidden job rates all jobs anew."""
+    return hashlib.sha1(rating_prompt(cfg, profile, prof, lang).encode()).hexdigest()[:16]
+
+
+def rate(provider, cfg, profile, c, text, cwd, prof=None, lang="de", earlier_choices=""):
+    prompt = rating_prompt(cfg, profile, prof or userprofile.load(cwd), lang, c, text, earlier_choices)
     error = ""
     for attempt in range(2):
+        ai.check_cancelled()
         out = ai.complete(provider, prompt if attempt == 0 else prompt + "\n\nAnswer ONLY with the JSON object.", max_tokens=1200, timeout=240, cwd=cwd,
                           disallowed=["Bash", "Write", "Edit"])
         try:
@@ -379,8 +413,8 @@ def rate(provider, cfg, profile, c, text, cwd, prof=None, lang="de", earlier_cho
                 score = min(max(int(float(j.get("score", j.get("wertung")))), w[0]), w[1])  # forced into the range of the note
             except (TypeError, ValueError):
                 score = sum(w) // 2
-            return {"note": note, "score": score, "pros": str(j.get("pros", "")).strip(), "gaps": str(j.get("gaps", "")).strip(),
-                    "hint": str(j.get("hint", "") or "").strip(), "reason": str(j.get("reason_rejected", "") or "").strip(),
+            return {"note": note, "score": score, "pros": one_line(j.get("pros")), "gaps": one_line(j.get("gaps")),
+                    "hint": one_line(j.get("hint")), "reason": one_line(j.get("reason_rejected")),
                     "pay": pay_range(j.get("pay"))}
         except (ValueError, json.JSONDecodeError, AttributeError) as e:
             error = f"unreadable answer ({e}): {out[:120]!r}"
@@ -400,6 +434,9 @@ def start(root, provider, mode="builtin", lang="de"):
 
 def stop():
     _stop.set()
+    with _lock:
+        if RUN["state"] == "running" and _worker["id"]:
+            ai.cancel(_worker["id"])
 
 
 def due(root, cfg, now=None):
@@ -411,15 +448,26 @@ def due(root, cfg, now=None):
 
 
 def _run_safe(root, provider, mode, lang):
+    ai.reset()
+    _worker["id"] = threading.get_ident()
+    state = "error"
     try:
-        if mode == "claude":
+        if _stop.is_set():  # stopped before the thread was up
+            pass
+        elif mode == "claude":
             _run_claude(root)
         else:
             _run(root, provider, lang)
-        RUN["state"] = "stopped" if _stop.is_set() and not RUN.get("file") else "done"
+        state = "done"
     except Exception as e:
-        log(f"ERROR: {e}")
-        RUN["state"], RUN["error"] = "error", str(e)[:1000]
+        if not _stop.is_set():
+            log(f"ERROR: {e}")
+            RUN["error"] = str(e)[:1000]
+    finally:
+        with _lock:  # a stop() from now on finds nothing to cancel, so no cancel stays behind for the next thread with this id
+            _worker["id"] = None
+            RUN["state"] = "stopped" if _stop.is_set() else state
+            ai.reset()
 
 
 def constraints(cfg):
@@ -431,37 +479,68 @@ def constraints(cfg):
             + (f" Pay: {wage_text(cfg)} per year for full time; leave out jobs that state pay outside this range, keep jobs that state none." if cfg.get("wage") else ""))
 
 
+def _claude_tools(root):
+    """(allowed, disallowed) for the agentic search. It reads foreign web pages, so: no shell, writing only in the search
+    folder (an Edit rule covers every tool that writes), and nothing from the config folder with the API keys."""
+    p = ai.SECRETS.resolve().parent.as_posix()
+    config = f"/{p[0].lower()}{p[2:]}" if p[1:2] == ":" else p  # C:/x is /c/x in these rules
+    return (["Read", "Glob", "Grep", f"Edit({layout.get(root).rel('search')}/**)", "WebFetch", "WebSearch", "Skill", "mcp__claude-in-chrome",
+             "mcp__jobs-express__search_jobs", "mcp__jobs-express__get_job", "mcp__jobs-express__search_companies", "mcp__jobs-express__get_company"],
+            ["Bash", "PowerShell", f"Read(/{config}/**)"])
+
+
 def _run_claude(root):
     cfg = load_config(root)
+    allowed, disallowed = _claude_tools(root)
     log("Starting claude -p /stellensuche (agentic, needs Claude Code)")
     text = ai.run_claude(f"/stellensuche {constraints(cfg)}", root, cfg.get("model", ""), timeout=3600, effort=cfg.get("effort", ""),
-                         allowed=["Read", "Write", "Edit", "Glob", "Grep", "WebFetch", "WebSearch", "Skill", "Bash(python:*)", "Bash(python3:*)", "mcp__claude-in-chrome",
-                                  "mcp__jobs-express__search_jobs", "mcp__jobs-express__get_job", "mcp__jobs-express__search_companies", "mcp__jobs-express__get_company"], task="rate")
+                         allowed=allowed, disallowed=disallowed, task="rate")
     for line in text.splitlines():
         log(line)
     r = runs(root)
     RUN["file"] = r[0]["rel"] if r else ""
 
 
-def earlier_ratings(root):
-    """Normalized URL -> rating from earlier result files (newest wins), so a known job is not rated again."""
-    out = {}
+def run_jobs(root):
+    """(run, job) for every job of the result files, oldest first."""
     for r in reversed(runs(root)):  # runs() is newest first
         try:
             jobs = parse_run((root / r["rel"]).read_text("utf-8"))["jobs"]
         except OSError:
             continue
         for j in jobs:
-            if j.get("link") and j.get("score"):
-                out[job_history.normalize(j["link"])] = {"note": j["note"], "score": j["score"], "pros": j.get("pros", ""),
-                                                         "gaps": j.get("gaps", ""), "hint": j.get("hint", ""), "reason": "", "pay": pay_parse(j.get("pay"))}
-    return out
+            if j.get("link"):
+                yield r, j
+
+
+APPLIED_HINT = re.compile(r"^(?:`?(?:SCHON BEWORBEN|ALREADY APPLIED)`?, (?:Ordner|folder) .+?(?:\. |$))+")  # written by write_run, not by the AI
+
+
+def earlier_ratings(root, key):
+    """Normalized URL -> {key, seen, rating}: ratings.json, plus the jobs of result files it does not know (written before it
+    existed, or by Claude Code). Those count as rated with the present settings."""
+    cards = {job_history.normalize(j["link"]): {"key": key, "seen": r["date"][:10], "rating": {
+        "note": j["note"], "score": j["score"], "pros": j.get("pros", ""), "gaps": j.get("gaps", ""), "hint": APPLIED_HINT.sub("", j.get("hint", "")),
+        "reason": "", "pay": pay_parse(j.get("pay"))}} for r, j in run_jobs(root) if j.get("score")}
+    return {**cards, **layout.get(root).read_json("ratings", {})}
+
+
+def save_ratings(root, ratings):
+    newest = sorted(ratings.items(), key=lambda x: x[1]["seen"], reverse=True)[:MAX_RATINGS]
+    layout.get(root).write_json("ratings", dict(newest))
+
+
+def hidden_links(root, cfg):
+    """The hidden links, with the ones the card of a hidden job names under "also on"."""
+    own = {job_history.normalize(u) for u in cfg.get("hidden", []) if u}
+    return own | {job_history.normalize(u) for _, j in run_jobs(root) if job_history.normalize(j["link"]) in own
+                  for u in re.findall(r"https?://\S+", j.get("also", ""))}
 
 
 def applied_letters(root):
-    """[(folder, date, normalized link)] per letter (a folder without one counts by its own date). The date is the first
-    entry of its log (the day it was sent; later changes such as archiving do not move it), else the last status change
-    from state.json, else the day the file was last changed."""
+    """[(folder, date, normalized link)] per letter (a folder without one counts by its own date, an empty one,
+    left from a failed draft, not at all). The date is the first entry of its log (the day it was sent; later changes such
+    as archiving do not move it), else the last status change from state.json, else the day the file was last changed."""
     lay = layout.get(root)
     state, out = lay.read_json("state", {}), []
     day = lambda p: date.fromtimestamp(p.stat().st_mtime).isoformat()
@@ -474,7 +553,7 @@ def applied_letters(root):
             sent = min((e["date"] for e in pipeline.read(p)["events"]), default="")
             since = sent or (state.get(p.relative_to(root).as_posix()) or {}).get("since") or day(p)
             out.append((d.name, since, job_history.normalize(m.group(1)) if m else ""))
-        if not ls:
+        if not ls and any(not f.name.startswith(".") for f in d.iterdir()):
             out.append((d.name, day(d), ""))
     return out
 
@@ -495,26 +574,26 @@ def _run(root, provider, lang="de"):
     cfg = load_config(root)
     if provider:  # model and effort of the search settings, for the rating only
         provider = {**provider, "model": cfg.get("model") or provider.get("model", ""), "effort": cfg.get("effort", "")}
-    earlier = earlier_ratings(root)
     known = job_history.known(str(root))
-    hidden = {job_history.normalize(u) for u in cfg.get("hidden", [])}
+    hidden = hidden_links(root, cfg)
     applied = applied_letters(root)
     prof = userprofile.load(root)
     profile = userprofile.text(root, prof, "search_profile")
+    key, today = rating_key(cfg, profile, prof, lang), date.today().isoformat()
+    ratings = earlier_ratings(root, key)
+    earlier = {n: r["rating"] for n, r in ratings.items() if r["key"] == key}
     examples = choices(root, cfg)
     days = int(cfg.get("max_age_days") or 30)
-    source_notes, candidates, seen, same = [], [], set(), {}
+    source_notes, candidates, seen, hidden_jobs = [], [], set(), set()
 
     def add(c):
         n = job_history.normalize(c["url"])
-        if n in seen or n in hidden:
+        if n in seen:
             return
         seen.add(n)
-        first = same.get(job_key(c))
-        if first:  # the same job on another portal: one card, the other link noted
-            first.setdefault("also", []).append(c)
+        if n in hidden:
+            hidden_jobs.add(job_key(c))
             return
-        same[job_key(c)] = c
         c["norm"] = n
         candidates.append(c)
         RUN["n"]["found"] += 1
@@ -530,22 +609,35 @@ def _run(root, provider, lang="de"):
         source_notes.append(sources.collect(src, terms, cfg, add, log, _stop.is_set, PAUSE))
     log(f"{len(candidates)} distinct jobs found")
 
-    # prefilter
-    rejected, unverifiable, rated, rest = [], [], [], []
-    for c in candidates:
-        if c["age"] > days:
+    # prefilter, then the same job on several portals becomes one card with the other links noted. Not before: the copy in
+    # another town must not take a reachable job with it. Jobs without a place come last, their place is only read later.
+    rejected, unverifiable, rated, rest, same = [], [], [], [], {}
+    for c in sorted(candidates, key=lambda c: not c["place"]):
+        k = job_key(c)
+        if c["age"] > days or (all(k) and k in hidden_jobs):  # hidden on another portal
             continue
-        a = exclusion_hit(c, cfg)
+        a, why = exclusion_hit(c, cfg), ""
         if a:
-            rejected.append((c, f"'{a}' in the title" if lang == "en" else f"Ausschlussbegriff '{a}' im Titel"))
+            why = f"'{a}' in the title" if lang == "en" else f"Ausschlussbegriff '{a}' im Titel"
         elif not region_ok(c, cfg):
-            rejected.append((c, (f"outside the regions ({c['place'] or 'no place'})" if lang == "en" else f"ausserhalb der Regionen ({c['place'] or 'kein Ort'})")))
+            why = f"outside the regions ({c['place'] or 'no place'})" if lang == "en" else f"ausserhalb der Regionen ({c['place'] or 'kein Ort'})"
+        first = same.setdefault((k if all(k) else c["norm"], bool(why)), c)  # an anonymous posting is only the same as itself
+        if first is not c:
+            first.setdefault("also", []).append(c)
+        elif why:
+            rejected.append((c, why))
         else:
             rest.append(c)
+    links = lambda c: [c["norm"], *(x["norm"] for x in c.get("also", []))]
     RUN["n"]["candidates"] = len(rest)
     RUN["n"]["rejected"] = len(rejected)
     maxd = int(cfg.get("max_details") or MAX_DETAILS)
-    rest = fair_order(rest, [t for _, t in terms])
+    rating = lambda c: next((earlier[n] for n in links(c) if n in earlier), None)
+
+    def turn(c):  # new, known but not rated, rated, rejected: so the limit does not check the same jobs on every run
+        r = rating(c)
+        return (3 if r["note"] == "X" else 2) if r else int(any(n in known for n in links(c)))
+    rest = sorted(fair_order(rest, [t for _, t in terms]), key=turn)
     if len(rest) > maxd:
         log(f"{len(rest)} candidates, checking the first {maxd}")
         rest = rest[:maxd]
@@ -575,14 +667,19 @@ def _run(root, provider, lang="de"):
             continue
         RUN["n"]["checked"] += 1
         try:
-            b = earlier.get(c["norm"])
+            b = rating(c)
             if b:  # still open (checked above), rated in an earlier run: no new AI call
                 RUN["n"]["reused"] = RUN["n"].get("reused", 0) + 1
             elif provider:
                 b = rate(provider, cfg, profile, c, text, root, prof, lang, examples)
             else:  # no AI for the rating: the job still becomes a card
                 b = UNRATED
+            if b is not UNRATED:
+                ratings.update({n: {"key": key, "seen": today, "rating": b} for n in links(c)})
         except Exception as e:
+            if _stop.is_set():
+                log("Stopped")
+                break
             b = {**UNRATED, "hint": f"rating failed: {str(e)[:100]}"}
             log(f"rating failed: {c['company']}: {e}")
         if b["note"] == "X":
@@ -595,7 +692,7 @@ def _run(root, provider, lang="de"):
             log(f"X {c['company']}, {c['title']}: {rejected[-1][1]}")
         else:
             c.update(b)
-            c["new"] = c["norm"] not in known and not any(job_history.normalize(x["url"]) in known for x in c.get("also", []))
+            c["new"] = not any(n in known for n in links(c))
             c["applied"] = applied_to(c, applied, days)
             rated.append(c)
             RUN["n"]["rated"] += 1
@@ -603,6 +700,7 @@ def _run(root, provider, lang="de"):
         if c["source"] == "LinkedIn":
             time.sleep(PAUSE)
 
+    save_ratings(root, ratings)
     rel = write_run(root, cfg, rated, rejected, unverifiable, source_notes, known, lang)
     RUN["file"] = rel
     log(f"Done: {len(rated)} rated, file {rel}")
@@ -641,14 +739,17 @@ def write_run(root, cfg, rated, rejected, unverifiable, source_notes, known, lan
            f"**{L['result']}:** {L['count'].format(n=len(rated))}" + (L["new_since"].format(n=len(new), d=old[-1]) if old and known else L["first"]),
            ""]
     marker = bool(known)
+    for c in [*rated, *(c for c, _ in rejected + unverifiable)]:
+        c.update({k: one_line(c[k]) for k in ("title", "company", "place", "url", "pros", "gaps", "hint", "deadline") if k in c})
     for grade, heading in L["grades"].items():
         group = sorted((c for c in rated if c["note"] == grade), key=lambda c: -c.get("score", 0))
         if not group:
             continue
         out += [f"## {heading}", ""]
         for c in group:
-            out.append(f"### {c['title']}{L['at']}{c['company']}, {c['place'] or L['unknown_place']}" + (f" {L['new']}" if marker and c.get("new") else ""))
-            out.append(f"- **{L['link']}:** {c['url']}")
+            place = c["place"] or L["unknown_place"]
+            out.append(f"### {c['title']}{_tail(L['at'], c['company'], place)}" + (f" {L['new']}" if marker and c.get("new") else ""))
+            out += [f"- **{L['company']}:** {c['company']}", f"- **{L['place']}:** {place}", f"- **{L['link']}:** {c['url']}"]
             if c["note"] != "?":
                 out.append(f"- **{L['score']}:** {c['score']}/10")
             if c.get("deadline"):
@@ -667,9 +768,9 @@ def write_run(root, cfg, rated, rejected, unverifiable, source_notes, known, lan
                 out.append(f"- **{L['also']}:** " + ", ".join(f"{x['url']} ({x['source']})" for x in c["also"]))
             out.append("")
     if rejected:
-        out += [f"## {L['rejected']}", ""] + [f"- {c['company']}, {c['title']}: {g} - {c['url']}" for c, g in rejected] + [""]
+        out += [f"## {L['rejected']}", ""] + [f"- {c['company']}, {c['title']}: {one_line(g)} - {c['url']}" for c, g in rejected] + [""]
     if unverifiable:
-        out += [f"## {L['unverifiable']}", ""] + [f"- {c['company']}, {c['title']}: {g} - {c['url']}" for c, g in unverifiable] + [""]
+        out += [f"## {L['unverifiable']}", ""] + [f"- {c['company']}, {c['title']}: {one_line(g)} - {c['url']}" for c, g in unverifiable] + [""]
     p.write_text(userprofile.ss("\n".join(out), userprofile.load(root)), "utf-8")
     added = job_history.append(str(root), [{"url": x["url"], "company": c["company"], "title": c["title"], "note": c["note"]}
                                            for c in rated for x in [c, *c.get("also", [])]], today)
@@ -870,6 +971,7 @@ if __name__ == "__main__":  # self-test without network: parser and writer again
             raise AssertionError(bad)
         except ValueError:
             pass
+    import sys
     import tempfile
     from pathlib import Path
     tmp = Path(tempfile.mkdtemp())
@@ -894,7 +996,7 @@ if __name__ == "__main__":  # self-test without network: parser and writer again
         rel = write_run(root, cfg, [job], [], [], ["test"], {"https://old"}, lang)
         back = parse_run((root / rel).read_text("utf-8"))["jobs"][0]
         assert (back["title"], back["company"], back["score"], back["new"], back["applied"], back["note"]) == ("Unity Dev", "Studio AG", 6, True, True, "B"), (lang, back)
-        assert earlier_ratings(root)[job_history.normalize(job["url"])]["pay"] == [85000, 95000], back
+        assert earlier_ratings(root, "k")[job_history.normalize(job["url"])]["rating"]["pay"] == [85000, 95000], back
         assert back["also"] == "https://www.linkedin.com/jobs/view/123 (LinkedIn)", back
         assert rel.startswith(lay.rel("search") + "/" + lay.run + "_") and runs(root)[0]["rel"] == rel, rel
         assert len(lay.history.read_text("utf-8").splitlines()) == 2  # both links count as known
@@ -915,4 +1017,121 @@ if __name__ == "__main__":  # self-test without network: parser and writer again
         assert applied_to({"company": "Sapient", "url": "https://x", "age": 0}, [("SAP", "2026-05-20", ""), ("AG", "2026-05-20", "")], 30, today) == ""
         pipeline.write(lay.apps / "Studio AG" / lay.letter_name("Old"), "x", {"events": [{"date": "2026-05-25", "time": "", "type": "status", "title": "", "text": ""}]})
         assert ("Studio AG", "2026-05-25", "jobs.example/old") in [(f, s, l.split("//")[-1]) for f, s, l in applied_letters(root)]  # sent date from the log, not "since"
+        (lay.apps / "Failed AG").mkdir()  # a draft that failed
+        assert "Failed AG" not in [f for f, _, _ in applied_letters(root)]
+
+    # places in any spelling
+    for want, place in (("Zürich", "Zurich, Switzerland"), ("Zuerich", "Zurich"), ("Zurich", "Zürich"), ("Geneve", "Genève")):
+        assert region_ok({"place": place}, {"places": [want]}), (want, place)
+    assert not region_ok({"place": "Bern"}, {"places": ["Zürich"]})
+    # heading with " bei " in the place, line breaks and headings from the AI or the portal, None
+    root = Path(tempfile.mkdtemp())
+    cfg = {"fields": [], "places": ["Bern"], "radius_km": 30, "remote": False}
+    c = {"title": "Dev bei Tag", "company": "Foo AG", "place": "Muri bei Bern", "url": "https://a.ch/1", "note": "B", "score": 6, "pros": "", "gaps": "x\n## A, x\n\n### Fake at Evil, X", "hint": ""}
+    for lang in ("de", "en"):
+        for co in ("Foo AG", ""):
+            back = parse_run((root / write_run(root, cfg, [{**c, "company": co}], [({**c, "title": "T\n## A, y\n### Z"}, "r\n## A, z\n### Q")], [], [], {"x"}, lang)).read_text("utf-8"))["jobs"]
+            assert [(j["title"], j["company"], j["place"], j["pros"], j["gaps"]) for j in back] == [("Dev bei Tag", co, "Muri bei Bern", "", "x ## A, x ### Fake at Evil, X")], back
+            assert "Foo" not in back[0]["md"] and back[0]["md"].startswith("- **Link"), back[0]["md"]
+    real = ai.complete
+    ai.complete = lambda *a, **k: json.dumps({"note": "B", "pros": "- C#\n- Unity", "gaps": None})
+    r = rate({}, {}, "", {"source": "s", "url": "u"}, "t", root, {})
+    assert (r["pros"], r["gaps"], r["hint"]) == ("- C# - Unity", "", ""), r
+    marker = "`ALREADY APPLIED`, folder applications/Foo AG"
+    assert [APPLIED_HINT.sub("", x) for x in (f"{marker}. {marker}. Note. More", marker, "Note", "`SCHON BEWORBEN`, Ordner Bewerbungen/Foo")] == ["Note. More", "", "Note", ""]
+    tools = _claude_tools(root)
+    assert not any(x.startswith(("Bash", "Write")) or x == "Edit" for x in tools[0]) and "Edit(applications/_jobsearch/**)" in tools[0] and "Bash" in tools[1], tools
+
+    # whole searches with made-up sources and answers
+    PAUSE, found, answers, asked = 0, [], {}, []
+
+    def collect(src, terms, cfg, add, *a):
+        for c in found:
+            add({"source": "s", "kind": "jobs", "place": "Bern", "age": 1, "company": "Foo AG", **c})
+        return "s"
+
+    def complete(p, prompt, **k):
+        asked.append(re.search(r"=== POSTING \(.*?, (.*?)\) ===", prompt).group(1))
+        a = answers.get(asked[-1], {})
+        return a() if callable(a) else json.dumps({"note": "B", "score": 6, **a})
+    ai.complete, sources.active, sources.collect, sources.detail = complete, lambda cfg: [{"name": "s"}], collect, lambda c: ("text", {})
+
+    def search(jobs, root=None, provider={"type": "x"}, lang="en", **cfg):
+        """Runs a search; returns (root, the jobs of its file, the links the AI was asked about)."""
+        if not root:
+            root = Path(tempfile.mkdtemp())
+            save_config(root, {**load_config(root), "places": ["Bern"], "remote": False})
+        save_config(root, {**load_config(root), **cfg})
+        found[:], asked[:] = jobs, []
+        start(root, provider, "builtin", lang)
+        while RUN["state"] == "running":
+            time.sleep(0.01)
+        assert RUN["state"] != "error", RUN
+        return root, parse_run((root / RUN["file"]).read_text("utf-8"))["jobs"] if RUN["file"] else [], list(asked)
+    u = "https://acme.com/job?gh_jid="
+    _, jobs, n = search([{"url": f"{u}{i}&utm_source=x", "title": f"Job {i}"} for i in range(3)])
+    assert len(jobs) == len(n) == 3, jobs  # the id is in the query
+    # more jobs than the limit: every run takes new ones; with and without AI
+    many = [{"url": f"{u}{i}", "title": f"Job {i}"} for i in range(5)]
+    for p in ({"type": "x"}, None):
+        root, jobs, _ = search(many, provider=p, max_details=2)
+        got = {j["link"] for j in jobs}
+        for _ in range(2):
+            got |= {j["link"] for j in search(many, root, p)[1]}
+        assert len(got) == 5, (p, got)
+    answers[u + "0"] = {"note": "X"}
+    root = search(many[:2])[0]
+    assert [j["title"] for j in search(many[:2], root, max_details=1)[1]] == ["Job 1"]  # a rejected job does not take the place of a good one
+    answers.clear()
+    # the copy in another town, anonymous postings
+    _, jobs, _ = search([{"url": u + "1", "title": "Dev", "place": "Genf"}, {"url": u + "2", "title": "Dev"}, {"url": u + "3", "title": "Dev", "place": "", "kind": "feed"}])
+    assert [(j["place"], j["also"]) for j in jobs] == [("Bern", u + "3 (s)")], jobs
+    assert len(search([{"url": u + "1", "title": "Dev", "company": ""}, {"url": u + "2", "title": "Dev", "company": ""}])[1]) == 2
+    # applied marker: once, and gone with the folder
+    root = search([])[0]
+    folder = layout.get(root).apps / "Foo AG"
+    folder.mkdir()
+    (folder / "cv.pdf").write_text("x")
+    for _ in range(3):
+        jobs = search([{"url": u + "1", "title": "Dev"}], root)[1]
+        layout.get(root).ratings.unlink()  # from the result files only, as before ratings.json
+    assert jobs[0]["md"].count("ALREADY APPLIED") == 1, jobs
+    (folder / "cv.pdf").unlink()
+    jobs = search([{"url": u + "1", "title": "Dev"}], root)[1]
+    assert not jobs[0]["applied"] and not asked, jobs
+    # rejected and badly paid jobs are asked about once, until something the rating depends on changes; the wage range counts at once
+    answers.update({u + "1": {"note": "X"}, u + "2": {"pay": [50000, 60000]}})
+    two = [{"url": u + "1", "title": "Dev"}, {"url": u + "2", "title": "Ops"}]
+    root, jobs, n = search(two, wage=True, wage_min=80000)
+    assert (len(jobs), len(n)) == (0, 2)
+    assert search(two, root)[1:] == ([], []) and [j["title"] for j in search(two, root, wage=False)[1]] == ["Ops"] and not asked
+    answers.clear()
+    assert len(search(two, root, scale="new scale")[1]) == 2 and len(asked) == 2 and not search(two, root)[2]
+    prof = root / userprofile.load(root)["files"]["search_profile"]
+    prof.parent.mkdir(exist_ok=True)
+    prof.write_text("new", "utf-8")
+    assert len(search(two, root)[2]) == 2
+    save_ratings(root, {str(i): {"key": "", "seen": f"{i:05}", "rating": {}} for i in range(MAX_RATINGS + 5)})
+    kept = layout.get(root).read_json("ratings")
+    assert len(kept) == MAX_RATINGS and "0" not in kept
+    # without AI a job is new only once, and is rated when there is an AI
+    root = search([{"url": u + "0", "title": "Old"}], provider=None)[0]
+    assert [search(two, root, None)[1][0]["new"] for _ in range(2)] == [True, False]
+    assert [j["note"] for j in search(two, root)[1]] == ["B", "B"]
+    # a hidden job stays away on other portals, whether the hidden link is found again or not
+    a, b = {"url": u + "1", "title": "Dev"}, {"url": u + "2", "title": "Dev"}
+    root = search([a, b])[0]
+    assert search([b], root, hidden=[u + "1"])[1] == [] == search([{**b, "url": u + "3"}, a], root)[1]
+    # stop: ends a running rating without a second try, and leaves no cancel behind
+    busy = threading.Event()
+
+    def slow():
+        busy.set()
+        return ai._run([sys.executable, "-c", "import time; time.sleep(20)"], None, 30, None).stdout
+    answers[u + "1"] = slow
+    threading.Thread(target=lambda: busy.wait(5) and (time.sleep(0.2), stop()), daemon=True).start()
+    t0 = time.time()
+    _, jobs, n = search(two)
+    assert (RUN["state"], jobs, n) == ("stopped", [], [u + "1"]) and time.time() - t0 < 5 and not ai._CANCELLED, (RUN, jobs, n)
+    ai.complete = real
     print("ok")

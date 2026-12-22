@@ -18,37 +18,46 @@ Usage
       jobs.json is a list of objects with url, company, title, note (grade). The date found defaults to today; it
       can be given as third argument, per entry in the field "found" or for all in the dict field "date".
       The German field names (firma, titel, gefunden, stellen, datum) work too.
-      Only grades A, B or C are added; rejected postings stay out, otherwise they would count as known and
-      never show up again. Known URLs are skipped. Output: number of lines appended.
+      Only grades A, B, C or ? (not rated) are added; rejected postings stay out, otherwise they would count as known
+      and never show up as new again. Known URLs are skipped. Output: number of lines appended.
 
 The German subcommands bekannt / pruefen / anhaengen still work (with German output) for existing scripts.
 Stored fields: url, company, title, note, found (German keys in folders of the German layout).
 """
 
 import json
+import re
 import sys
 from datetime import date
 from pathlib import Path
-from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # also when called from a skill in another folder
 import layout  # noqa: E402
 
-GRADES = {"A", "B", "C"}
+GRADES = {"A", "B", "C", "?"}
+
+# Same rule as normUrl in app.js, tests/links.json checks both.
+LINK = re.compile(r"(?:[a-z][a-z0-9+.-]*:)?//([^/?#]*)([^?#]*)\??([^#]*)", re.I)
+TRACKING = re.compile(r"(?:(?:utm|pk|mtm|hsa)_.*|trk|trkinfo|trackingid|refid|referrer|referer|source|src|gh_src|lever-source|lever-origin|[gdy]clid|gbraid|wbraid|"
+                      r"fbclid|msclkid|igshid|li_fat_id|mc_cid|mc_eid|mkt_tok|_hsenc|_hsmi|_ga|_gl)$", re.I)
+PORTAL = re.compile(r"(?:^|\.)(?:jobs\.ch|jobup\.ch|job-room\.ch|swissdevjobs\.ch|linkedin\.com|jobs\.express|arbeitnow\.com|himalayas\.app|jobicy\.com|"
+                    r"remoteok\.com|weworkremotely\.com|workwithindies\.com|remotegamejobs\.com)$")  # the job is in the path there
 
 
 def normalize(url: str) -> str:
-    """https, without www., without query and fragment, without trailing slash."""
+    """https, without www., fragment, trailing slash and tracking parameters; the other parameters sorted, because many
+    careers pages have the job id there (?gh_jid=1). On the portals the whole query goes, except the job a search page shows."""
     url = url.strip()
     if not url:
         return ""
-    if "//" not in url:
-        url = "https://" + url
-    parts = urlsplit(url)
-    host = parts.netloc.lower()
-    if host.startswith("www."):
-        host = host[4:]
-    return f"https://{host}{parts.path.rstrip('/')}"
+    host, path, query = (LINK.match(url) or LINK.match("https://" + url)).groups()
+    host = host.lower().removeprefix("www.")
+    names = [(p, p.split("=")[0]) for p in query.split("&") if p]
+    if PORTAL.search(host):
+        keep = [] if re.search(r"/(?:detail|view)/", path) else [p for p, k in names if re.fullmatch(r"(?:current)?jobid", k, re.I)]
+    else:
+        keep = [p for p, k in names if not TRACKING.match(k)]
+    return f"https://{host}{path.rstrip('/')}" + ("?" + "&".join(sorted(keep)) if keep else "")
 
 
 def history_path(root: str) -> Path:
@@ -66,7 +75,7 @@ def append(root: str, jobs: list, found: str) -> int:
         s = layout.translate(s, layout.FILE_KEYS["history"], {})  # German input fields (firma, titel, gefunden) too
         grade = str(s.get("note", "")).strip().upper()
         if grade not in GRADES:
-            print(f"Skipped (grade {grade or 'missing'} instead of A/B/C): {s.get('url')}", file=sys.stderr)
+            print(f"Skipped (grade {grade or 'missing'} instead of A/B/C/?): {s.get('url')}", file=sys.stderr)
             continue
         url = normalize(s.get("url", ""))
         if not url or url in seen:

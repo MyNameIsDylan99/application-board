@@ -157,6 +157,36 @@ def update_tests():
     check("update: release zip unpacked over the app folder, bad paths refused", r.returncode == 0 and r.stdout.strip().endswith("ok"), (r.stdout + r.stderr)[-400:])
 
 
+JOB_TEST = r"""
+import json, sys, tempfile, threading, time
+from pathlib import Path
+import ai, job_history, jobsearch, server
+for link, want in json.loads(Path("tests/links.json").read_text("utf-8")):
+    assert job_history.normalize(link) == want == job_history.normalize(want), (link, job_history.normalize(link))
+root = tempfile.mkdtemp()
+h = job_history.history_path(root)
+h.parent.mkdir(parents=True)
+h.write_text(json.dumps({"url": "https://acme.com/jobs/7"}) + "\n", "utf-8")  # as versions up to 0.8.2 wrote it
+assert job_history.append(root, [{"url": "https://acme.com/jobs/7?utm_source=x", "note": "A"}, {"url": "https://acme.com/j?id=1", "note": "?"}], "2026-01-01") == 1
+# a cancelled job leaves nothing behind for the next thread with its id
+def fn():
+    ai.cancel(threading.get_ident())
+    ai.check_cancelled()
+server.start_job("t", "", fn)
+for _ in range(100):
+    if server.job_state("t", "")["state"] != "running" and not ai._CANCELLED:
+        break
+    time.sleep(0.05)
+assert server.job_state("t", "")["state"] == "cancelled" and not ai._CANCELLED, ai._CANCELLED
+print("ok")
+"""
+
+
+def job_tests():
+    r = subprocess.run([sys.executable, "-c", JOB_TEST], capture_output=True, text=True, cwd=APP)
+    check("job search: links compared by job, a cancel ends with its job", r.returncode == 0 and r.stdout.strip().endswith("ok"), (r.stdout + r.stderr)[-400:])
+
+
 def git(*args):
     return subprocess.run(["git", "-C", str(APP), *args], capture_output=True, text=True, encoding="utf-8").stdout
 
@@ -821,6 +851,7 @@ if __name__ == "__main__":
     tmp = Path(tempfile.mkdtemp(prefix="application-board-test-"))
     self_tests()
     update_tests()
+    job_tests()
     port, data, cfg, env = api_tests(tmp)
     legacy_tests(tmp)
     upgrade_tests(tmp)

@@ -136,6 +136,8 @@ Event types: `Mail in` (Mail rein), `Mail out` (Mail raus), `Appointment` (Termi
 ## A, passt direkt                            (sections starting with A, B, C or ? followed by , or :; ? = not rated)
 
 ### Junior Developer bei Example Ltd, Bern `NEU`     (or: ... at ..., `NEW`)
+- **Firma:** Example Ltd                      (or: **Company:**; without these two lines, as in older files,
+- **Ort:** Bern                               (or: **Place:**;   company and place are read from the heading)
 - **Link:** https://...
 - **Wertung:** 9/10                           (or: **Score:**)
 - **Dafuer:** ...                             (or: **Pros:**)
@@ -154,7 +156,8 @@ Event types: `Mail in` (Mail rein), `Mail out` (Mail raus), `Appointment` (Termi
 | `applications/_review/learnings_state.json` | up to which round the learnings were evaluated |
 | `applications/_review/backups/` | versions of letters and profile files, shown under "Earlier versions" |
 | `applications/_jobsearch/search.json` | job search settings: fields with search terms, places, `sources` (id of the catalogue in `sources.py`: on or off), `custom_sources`, `companies` ... |
-| `applications/_jobsearch/history.jsonl` | every job found so far, to mark new ones |
+| `applications/_jobsearch/history.jsonl` | every job shown so far, to mark new ones; links without tracking parameters |
+| `applications/_jobsearch/ratings.json` | rating per posting link, also of rejected jobs, so that no job is rated twice; rated again when the search profile, the grading scale, the region, the writing rules or the language change. The newest 3000; deleting it is safe |
 | `applications/_jobsearch/postings.json` | result of "Still open?" per posting link |
 | `application-board.json` | your profile, see above |
 
@@ -169,4 +172,4 @@ Data folders created by the first versions (up to 0.5) use German names. The boa
 | `profile/`, `profile/documents/cvs/` ... | `Profil/`, `Profil/Dokumente/Lebenslaeufe/` ... |
 | `applications/<company>/letter_<X>.md`, `log_<X>.md` | `Bewerbungen/<company>/Bewerbungsschreiben_<X>.md`, `Verlauf_<X>.md` |
 | `applications/_review/state.json` | `Bewerbungen/_Review/review.json` (values `offen`, `abgeschickt`, `gespraech` ...) |
-| `applications/_jobsearch/search.json`, `history.jsonl`, `postings.json` | `Bewerbungen/_Stellensuche/suche.json`, `verlauf.jsonl`, `status.json` |
+| `applications/_jobsearch/search.json`, `history.jsonl`, `postings.json`, `ratings.json` | `Bewerbungen/_Stellensuche/suche.json`, `verlauf.jsonl`, `status.json`, `bewertungen.json` |
