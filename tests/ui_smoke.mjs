@@ -3,7 +3,7 @@
 // script error happens, that the CSP holds, that HTML from a job search file is not executed and that the
 // new dialogs open. Exit code 1 on any failure.
 import {spawn} from "node:child_process";
-import {mkdtempSync, rmSync} from "node:fs";
+import {mkdtempSync, readFileSync, rmSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 
@@ -56,6 +56,8 @@ try {
       const hidden = getComputedStyle(document.querySelector("#reqs .chip")).display === "none"; tg().click();
       return hidden && getComputedStyle(document.querySelector("#reqs .chip")).display !== "none"; })()`));
   }
+  const links = readFileSync(new URL("links.json", import.meta.url), "utf8"), wrong = await ev(`JSON.stringify(${links}.filter(([u, want]) => normUrl(u) !== want).map(([u]) => [u, normUrl(u)]))`);
+  check("links are compared as in job_history.py", wrong === "[]", wrong);
   check("markdown is sanitized", await ev(`md('<img src=x onerror="window.__xss=1"><script>window.__xss=1</script>ok')`) === '<p><img src="x">ok</p>\n');
   // Vim must still work with the contenteditable input (needed for the spell check)
   const key = async (k, code, text) => { await send("Input.dispatchKeyEvent", {type: "keyDown", key: k, code, text, windowsVirtualKeyCode: k.length === 1 ? k.toUpperCase().charCodeAt(0) : 27});

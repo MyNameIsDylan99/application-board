@@ -199,6 +199,8 @@ def start_job(kind, key, fn, *args):
             JOBS[k] = {"state": "cancelled" if cancelled else "error", "text": "" if cancelled else str(e)[:2000]}
             if not cancelled and not isinstance(e, (ai.AIError, ValueError, RuntimeError, FileNotFoundError)):
                 traceback.print_exc()
+        finally:
+            ai.reset()  # the next thread with this id, also one that never resets, must not count as cancelled
 
     threading.Thread(target=run, daemon=True).start()
     return {k2: v for k2, v in JOBS[k].items() if k2 != "thread"}
@@ -799,11 +801,6 @@ def letters():
         return _letters()
 
 
-def norm_url(u):
-    m = re.match(r"https?://(?:www\.)?([^/?#]+)([^?#]*)", u.strip())
-    return (m.group(1).lower() + m.group(2).rstrip("/")) if m else u
-
-
 _SCORES = {"key": None, "value": {}}
 
 
@@ -817,7 +814,7 @@ def scores():
     for r in reversed(runs):  # runs() is newest first
         for s in jobsearch.parse_run((ROOT / r["rel"]).read_text("utf-8"))["jobs"]:
             if s.get("link"):
-                out[norm_url(s["link"])] = {"note": s["note"], "score": s.get("score")}
+                out[jobsearch.job_history.normalize(s["link"])] = {"note": s["note"], "score": s.get("score")}
     _SCORES.update(key=key, value=out)
     return out
 
@@ -842,7 +839,7 @@ def _letters():
             "title": field(text, "Titel|Title"), "link": link.group(1) if link else "",
             "lang": finalizing.language(text),
             "pdf": pdf_current(p, entry),  # only PDFs exported after the last change of the letter count
-            **(sc.get(norm_url(link.group(1)), {}) if link else {}),
+            **(sc.get(jobsearch.job_history.normalize(link.group(1)), {}) if link else {}),
             "check": checks.get(jobsearch.job_history.normalize(link.group(1))) if link else None,  # "Posting still open?"
             **entry,
         })

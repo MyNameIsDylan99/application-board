@@ -13,6 +13,7 @@ import os
 import re
 import socket
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -161,11 +162,23 @@ def get(url, timeout=25, data=None):
         raw = r.read(MAX_BYTES + 1)
         if len(raw) > MAX_BYTES:
             raise ValueError("answer too large")
-        return raw.decode("utf-8", "replace")
+        return decode(raw, r.headers.get_content_charset())
+
+
+def decode(raw, charset=None):
+    """UTF-8, else the charset of the header or the one the page or feed names itself."""
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        m = re.search(rb"""<\?xml[^>]*encoding=["']([\w.:-]+)|<meta[^>]*charset=["']?([\w.:-]+)""", raw[:4000], re.I)
+        try:
+            return raw.decode(charset or (m and (m[1] or m[2]).decode()) or "utf-8", "replace")
+        except LookupError:
+            return raw.decode("utf-8", "replace")
 
 
 def strip_html(s):
-    s = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", s, flags=re.S | re.I)
+    s = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", s or "", flags=re.S | re.I)
     s = re.sub(r"<br\s*/?>|</p>|</div>|</li>|</h\d>|</tr>", "\n", s, flags=re.I)
     s = re.sub(r"<[^>]+>", " ", s)
     s = html.unescape(s)
@@ -183,7 +196,9 @@ def one(s, n=200):
 
 
 def norm(s):
-    return s.lower().replace("ü", "ue").replace("ö", "oe").replace("ä", "ae").replace("é", "e")
+    """Lower case, umlauts as ue, oe, ae, other accents dropped."""
+    s = unicodedata.normalize("NFC", s).lower().replace("ü", "ue").replace("ö", "oe").replace("ä", "ae")
+    return "".join(c for c in unicodedata.normalize("NFD", s) if not unicodedata.combining(c))
 
 
 def age_of(v):
@@ -222,11 +237,11 @@ def jobs_search(term, days, page=1, base=JOBS_BASE, name="jobs.ch"):
     q = urllib.parse.urlencode({"query": term, "rows": 20, "page": page, "publication_date": days})
     d = json.loads(get(f"{base}/api/v1/public/search?{q}"))
     out = []
-    for j in d.get("documents", []):
+    for j in d.get("documents") or []:
         coords, links = j.get("coordinates") or {}, j.get("_links") or {}
         url = next((links[k]["href"] for k in ("detail_de", "detail_fr", "detail_en") if (links.get(k) or {}).get("href")), "")
-        out.append({"source": name, "kind": "jobs", "id": j.get("job_id", ""), "title": j.get("title", ""), "company": j.get("company_name", ""),
-                    "place": j.get("place", ""), "age": int(j.get("age") or 0), "lat": coords.get("lat"), "lon": coords.get("lon"),
+        out.append({"source": name, "kind": "jobs", "id": j.get("job_id") or "", "title": j.get("title") or "", "company": j.get("company_name") or "",
+                    "place": j.get("place") or "", "age": int(j.get("age") or 0), "lat": coords.get("lat"), "lon": coords.get("lon"),
                     "url": url or f"https://www.{name}/de/stellenangebote/detail/{j.get('job_id', '')}/"})
     return out
 
@@ -249,8 +264,8 @@ def jobs_detail(id_, base=JOBS_BASE):
     if end and end < date.today().isoformat():
         raise Closed(f"deadline passed ({end})")
     text = strip_html(d.get("template_text") or d.get("template") or "")
-    meta = (f"Title: {d.get('title', '')}\nCompany: {d.get('company_name', '')}\nPlace: {d.get('place', '')}\n"
-            f"Published: {str(d.get('publication_date', ''))[:10]}, deadline: {end}\nWorkload: {d.get('employment_grades', '')}\n{pay_line(d.get('salary'))}\n")
+    meta = (f"Title: {d.get('title') or ''}\nCompany: {d.get('company_name') or ''}\nPlace: {d.get('place') or ''}\n"
+            f"Published: {str(d.get('publication_date') or '')[:10]}, deadline: {end}\nWorkload: {d.get('employment_grades') or ''}\n{pay_line(d.get('salary'))}\n")
     return meta + text, {"title": d.get("title"), "company": d.get("company_name"), "place": d.get("place"), "deadline": end}
 
 
@@ -553,7 +568,7 @@ def ats_parse(kind, slug, raw, company=""):
     if kind in ATS_FEED:
         out = feed_parse({"name": company, "company": f"={company}", **ATS_FEED[kind]}, raw, ATS[kind].format(slug=slug))
         if kind == "ashby":
-            hidden = {j.get("jobUrl") for j in json.loads(raw).get("jobs", []) if j.get("isListed") is False}
+            hidden = {j.get("jobUrl") for j in (json.loads(raw).get("jobs") or []) if j.get("isListed") is False}
             out = [c for c in out if c["url"] not in hidden]
     elif kind == "personio":
         root = ET.fromstring(re.sub(r"<!DOCTYPE[^\[>]*(\[.*?\])?\s*>", "", raw, flags=re.S))  # no entities from a foreign feed
@@ -563,20 +578,20 @@ def ats_parse(kind, slug, raw, company=""):
             out.append({"id": g("id"), "title": g("name"), "place": g("office"), "age": age_of(g("createdAt")),
                         "url": f"https://{slug}.jobs.personio.de/job/{g('id')}", "text": desc, "company": g("subcompany") or company})
     elif kind == "greenhouse":
-        for j in json.loads(raw).get("jobs", []):
-            out.append({"id": str(j.get("id", "")), "title": j.get("title", ""), "place": (j.get("location") or {}).get("name", ""),
-                        "age": age_of(j.get("first_published") or j.get("updated_at")), "url": j.get("absolute_url", ""),
+        for j in json.loads(raw).get("jobs") or []:
+            out.append({"id": str(j.get("id", "")), "title": j.get("title") or "", "place": (j.get("location") or {}).get("name") or "",
+                        "age": age_of(j.get("first_published") or j.get("updated_at")), "url": j.get("absolute_url") or "",
                         "text": strip_html(html.unescape(j.get("content") or "")), "company": company})
     elif kind == "lever":
         for j in json.loads(raw):
-            lists = "\n\n".join(f"{x.get('text', '')}\n{strip_html(x.get('content', ''))}" for x in j.get("lists") or [])
-            out.append({"id": j.get("id", ""), "title": j.get("text", ""), "place": (j.get("categories") or {}).get("location", ""),
-                        "age": age_of(j.get("createdAt")), "url": j.get("hostedUrl", ""),
+            lists = "\n\n".join(f"{x.get('text') or ''}\n{strip_html(x.get('content'))}" for x in j.get("lists") or [])
+            out.append({"id": j.get("id") or "", "title": j.get("text") or "", "place": (j.get("categories") or {}).get("location") or "",
+                        "age": age_of(j.get("createdAt")), "url": j.get("hostedUrl") or "",
                         "text": (j.get("descriptionPlain") or "") + "\n\n" + lists, "company": company})
     elif kind == "smartrecruiters":
-        for j in json.loads(raw).get("content", []):
+        for j in json.loads(raw).get("content") or []:
             loc = j.get("location") or {}
-            out.append({"id": j.get("id", ""), "title": j.get("name", ""), "age": age_of(j.get("releasedDate")),
+            out.append({"id": j.get("id") or "", "title": j.get("name") or "", "age": age_of(j.get("releasedDate")),
                         "place": ", ".join(x for x in (loc.get("city"), loc.get("country"), "Remote" if loc.get("remote") else "") if x),
                         "url": f"https://jobs.smartrecruiters.com/{slug}/{j.get('id', '')}", "text": "", "slug": slug,
                         "company": (j.get("company") or {}).get("name") or company})
@@ -589,7 +604,7 @@ def ats_parse(kind, slug, raw, company=""):
 def sr_detail(c):
     d = json.loads(get(f"https://api.smartrecruiters.com/v1/companies/{c['slug']}/postings/{c['id']}"))
     sections = (d.get("jobAd") or {}).get("sections") or {}
-    return "\n\n".join(f"{v.get('title', '')}\n{strip_html(v.get('text', ''))}" for v in sections.values() if isinstance(v, dict))
+    return "\n\n".join(f"{v.get('title') or ''}\n{strip_html(v.get('text'))}" for v in sections.values() if isinstance(v, dict))
 
 
 def page_detail(url):
@@ -758,7 +773,17 @@ if __name__ == "__main__":  # self-test without network
         assert company_line(url) == line, (url, company_line(url))
     jx = plan(BY_ID["jobs_express"], [("IT", "IT Support"), ("IT", "Helpdesk"), ("Games", "Unity")], {"remote": True})
     assert jx == [("IT", '"IT Support" OR Helpdesk', ""), ("IT", '"IT Support" OR Helpdesk', "remote"), ("Games", "Unity", ""), ("Games", "Unity", "remote")], jx
-    real_get, get = get, lambda *a, **k: '<figcaption class="closed-job__flavor--closed">Es werden keine Bewerbungen mehr angenommen.</figcaption>'
+    nulls = {"greenhouse": {"jobs": [{"id": 1, "title": "Dev", "location": {"name": None}, "absolute_url": "https://example.com/1", "content": None}]},
+             "lever": [{"id": "x", "text": "Dev", "categories": {"location": None}, "hostedUrl": "https://example.com/1", "lists": [{"text": None, "content": None}]}],
+             "smartrecruiters": {"content": [{"id": "9", "name": "Dev", "location": None, "company": None}]}}
+    for kind, d in nulls.items():
+        assert [(c["title"], c["place"]) for c in ats_parse(kind, "acme", json.dumps(d))] == [("Dev", "")], kind
+    assert norm("Genève, Zürich, Zu\u0308rich, Besançon") == "geneve, zuerich, zuerich, besancon"
+    latin = '<?xml version="1.0" encoding="ISO-8859-1"?><a>Zürich</a>'.encode("latin-1")
+    assert "Zürich" in decode(latin) and decode("Zürich".encode("latin-1"), "iso-8859-1") == decode("Zürich".encode(), "iso-8859-1") == "Zürich" and decode(b"\xfc", "nope") == "\ufffd"
+    real_get, get = get, lambda *a, **k: json.dumps({"documents": [{"job_id": "1", "title": "Dev", "company_name": None, "place": None}, {"job_id": "2", "title": "Ops", "company_name": "B"}]})
+    assert [(c["title"], c["company"], c["place"]) for c in jobs_search("x", 30)] == [("Dev", "", ""), ("Ops", "B", "")]
+    get = lambda *a, **k: '<figcaption class="closed-job__flavor--closed">Es werden keine Bewerbungen mehr angenommen.</figcaption>'
     try:
         li_detail("1")
         raise AssertionError("closed LinkedIn posting (German page) not recognised")

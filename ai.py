@@ -49,7 +49,7 @@ def cancel(thread_id):
 
 
 def reset():
-    """Call at the start of a job thread: thread ids are reused, an old cancel must not hit a new job."""
+    """Call at the start and the end of a job thread: thread ids are reused, an old cancel must not hit a new job."""
     _CANCELLED.discard(threading.get_ident())
 
 
@@ -203,12 +203,22 @@ def split_cmd(cmd, nt=os.name == "nt"):
     return [a[1:-1] if len(a) > 1 and a[0] == a[-1] == '"' else a for a in shlex.split(cmd, posix=False)]
 
 
+def fill_prompt(args, prompt, nt=os.name == "nt"):
+    """The command with {prompt} replaced. Windows allows about 32000 characters per command line, so say it before it fails."""
+    args = [a.replace("{prompt}", prompt) for a in args]
+    n = len(subprocess.list2cmdline(args))
+    if nt and n > 30000:
+        raise AIError(f"The text is too long for a command line on Windows ({n} characters, at most 30000). "
+                      "Remove {prompt} from the command of this AI provider, then it gets the text on standard input.")
+    return args
+
+
 def run_claude(prompt, cwd, model="", allowed=None, disallowed=None, timeout=900, resume="", info=None, task="", system=None, effort=""):
     """resume: continue a Claude session; info (dict) receives the session_id of the answer; task: for the usage log.
     system: a plain completion instead of an agent: this system prompt replaces Claude Code's, and no tools, MCP servers,
     skills, project settings or CLAUDE.md files are loaded (about 55k tokens less per call; user settings such as the
     effort level stay)."""
-    cmd = [storage.tool("claude") or "claude", "-p", prompt, "--output-format", "json"]
+    cmd = [storage.tool("claude") or "claude", "-p", "--output-format", "json"]
     env = None
     if system is not None:
         cmd += ["--system-prompt", system, "--tools", "", "--strict-mcp-config", "--disable-slash-commands",
@@ -225,7 +235,7 @@ def run_claude(prompt, cwd, model="", allowed=None, disallowed=None, timeout=900
     if disallowed:
         cmd += ["--disallowedTools", *disallowed]
     try:
-        r = _run(cmd, None, timeout, cwd, env)
+        r = _run(cmd, prompt, timeout, cwd, env)  # on stdin: a command line is too short for it on Windows
     except FileNotFoundError:
         raise AIError("Command claude not found (is Claude Code installed?)")
     try:
@@ -257,7 +267,7 @@ def complete(p, prompt, system="", max_tokens=None, temperature=None, timeout=30
             raise AIError("No command configured")
         full = f"{system}\n\n{prompt}" if system else prompt
         if any("{prompt}" in a for a in args):
-            args, inp = [a.replace("{prompt}", full) for a in args], None
+            args, inp = fill_prompt(args, full), None
         else:
             inp = full
         try:
@@ -385,6 +395,12 @@ def extract_json(text):
 if __name__ == "__main__":  # small self-test without network
     assert split_cmd(r'"C:\Program Files\x.exe" C:\t\mock.py --a', nt=True) == [r"C:\Program Files\x.exe", r"C:\t\mock.py", "--a"]
     assert split_cmd("/usr/bin/x 'a b'", nt=False) == ["/usr/bin/x", "a b"]
+    assert fill_prompt(["x", "-p={prompt}"], "a" * 40000, nt=False)[1] == "-p=" + "a" * 40000 and fill_prompt(["x", "{prompt}"], "hi", nt=True) == ["x", "hi"]
+    try:
+        fill_prompt(["x", "{prompt}"], "a" * 30001, nt=True)
+        raise SystemExit("too long a command line accepted")
+    except AIError as e:
+        assert "too long" in str(e)
     assert between("a\n===X===\nhello\nworld\n===Y===\nb", "===X===", "===Y===") == "hello\nworld"
     assert extract_json('Here: ```json\n{"note": "A"}\n```')["note"] == "A"
     assert masked({"id": "x", "key_ref": "env:NOT_THERE_123"}).endswith("(not set)")
@@ -392,6 +408,10 @@ if __name__ == "__main__":  # small self-test without network
     import tempfile
     USAGE = Path(tempfile.mkdtemp()) / "usage.jsonl"
     assert complete({"type": "cli", "cmd": "cat", "name": "Cat", "_task": "rate"}, "hi") == "hi"
+    real_run, _run = _run, lambda args, inp, *a: subprocess.CompletedProcess(args, 0, json.dumps({"result": inp}), "")
+    USAGE, real_usage = USAGE.with_name("claude.jsonl"), USAGE
+    assert run_claude("a long prompt", ".") == "a long prompt"  # on stdin
+    _run, USAGE = real_run, real_usage
     record({"_task": "rate", "name": "Cat"}, 10, 5, 0.01)
     assert usage()[0] | {"month": ""} == {"month": "", "task": "rate", "provider": "Cat", "n": 2, "in": 10, "out": 5, "cost": 0.01}, usage()
     assert len(usage(by="day")[0]["month"]) == 10 and usage(by="day")[0]["n"] == 2

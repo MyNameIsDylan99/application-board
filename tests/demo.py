@@ -100,12 +100,16 @@ RUN = f"""# Stellensuche {TODAY.isoformat()}
 ## A, passt direkt
 
 ### Junior Unity Developer bei Pixelwerk Studios, Zürich `NEU`
+- **Firma:** Pixelwerk Studios
+- **Ort:** Zürich
 - **Link:** https://www.jobs.ch/de/stellenangebote/detail/00000000-0000-0000-0000-00000000a001/
 - **Wertung:** 9/10
 - **Dafuer:** Unity und C# verlangt, zwei Spielprojekte in Unity belegen das.
 - **Luecken:** keine Konsolenerfahrung
 
 ### Gameplay Programmer bei Nordlicht Games GmbH, Winterthur
+- **Firma:** Nordlicht Games GmbH
+- **Ort:** Winterthur
 - **Link:** https://www.jobs.ch/de/stellenangebote/detail/00000000-0000-0000-0000-00000000a003/
 - **Wertung:** 8/10
 - **Dafuer:** Gameplay-Programmierung, Lead Programmer im Studienteam.
@@ -115,6 +119,8 @@ RUN = f"""# Stellensuche {TODAY.isoformat()}
 ## B, lohnt einen Blick
 
 ### Software Engineer C# bei Alpenblick Software AG, Zürich `NEU`
+- **Firma:** Alpenblick Software AG
+- **Ort:** Zürich
 - **Link:** https://www.jobs.ch/de/stellenangebote/detail/00000000-0000-0000-0000-00000000a002/
 - **Wertung:** 7/10
 - **Dafuer:** C# und WPF aus dem Bachelorprojekt.
@@ -123,6 +129,8 @@ RUN = f"""# Stellensuche {TODAY.isoformat()}
 ## C, Grenzfaelle
 
 ### Backend Developer bei Flusslauf AG, Baden `NEU`
+- **Firma:** Flusslauf AG
+- **Ort:** Baden
 - **Link:** https://www.jobs.ch/de/stellenangebote/detail/00000000-0000-0000-0000-00000000a007/
 - **Wertung:** 4/10
 - **Dafuer:** Grundlagen in Datenbanken.

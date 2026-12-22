@@ -1255,7 +1255,18 @@ $("#bPalette").onclick = openPalette;
 // ---------- Job search: runs and cards ----------
 let jruns = [], jrun = null, jdata = null, jcfg = null, jsrc = [], jpoll = null, jlogNext = 0;
 const jdrafts = {};
-const normUrl = u => { try { const x = new URL(u); return "https://" + x.host.replace(/^www\./, "") + x.pathname.replace(/\/$/, ""); } catch { return u; } };
+// Same rule as normalize in job_history.py, tests/links.json checks both.
+const LINK = /^(?:[a-z][a-z0-9+.-]*:)?\/\/([^\/?#]*)([^?#]*)\??([^#]*)/i;
+const TRACKING = /^(?:(?:utm|pk|mtm|hsa)_.*|trk|trkinfo|trackingid|refid|referrer|referer|source|src|gh_src|lever-source|lever-origin|[gdy]clid|gbraid|wbraid|fbclid|msclkid|igshid|li_fat_id|mc_cid|mc_eid|mkt_tok|_hsenc|_hsmi|_ga|_gl)$/i;
+const PORTAL = /(?:^|\.)(?:jobs\.ch|jobup\.ch|job-room\.ch|swissdevjobs\.ch|linkedin\.com|jobs\.express|arbeitnow\.com|himalayas\.app|jobicy\.com|remoteok\.com|weworkremotely\.com|workwithindies\.com|remotegamejobs\.com)$/;
+const normUrl = u => {
+  u = (u || "").trim(); if (!u) return "";
+  let [, host, path, query] = LINK.exec(u) || LINK.exec("https://" + u);
+  host = host.toLowerCase().replace(/^www\./, "");
+  const portal = PORTAL.test(host), inPath = /\/(?:detail|view)\//.test(path);
+  const keep = query.split("&").filter(p => { const k = p.split("=")[0]; return p && (portal ? !inPath && /^(?:current)?jobid$/i.test(k) : !TRACKING.test(k)); }).sort();
+  return `https://${host}${path.replace(/\/+$/, "")}${keep.length ? "?" + keep.join("&") : ""}`;
+};
 async function loadRuns(select) {
   jruns = await api("/api/search/runs");
   renderRuns();

@@ -169,7 +169,7 @@ def search(query, days, page, cantons, remote):
         args["country"] = ["remote"]
     elif cantons:
         args["cantons"] = cantons
-    return [candidate(j) for j in call("search_jobs", args).get("jobs", [])]
+    return [candidate(j) for j in call("search_jobs", args).get("jobs") or []]
 
 
 def detail(id_):

@@ -9,7 +9,7 @@ New data folders use English folder, file and key names:
     applications/<Company>/letter_X.md    job info, mapping and letter
     applications/<Company>/log_X.md       pipeline log
     applications/_review/                 state.json, feedback_log.jsonl, learnings_state.json, backups/
-    applications/_jobsearch/              jobsearch_<date>.md, search.json, history.jsonl, postings.json
+    applications/_jobsearch/              jobsearch_<date>.md, search.json, history.jsonl, postings.json, ratings.json
 
 A folder of the old German layout (Bewerbungen/, Profil/, bewerbungs-board.json, review.json, suche.json, ...) keeps
 working as it is and is written back in its own format: the code works with the English names only, and this
@@ -37,6 +37,7 @@ PATHS = {
     "search_config": ("applications/_jobsearch/search.json", "Bewerbungen/_Stellensuche/suche.json"),
     "history": ("applications/_jobsearch/history.jsonl", "Bewerbungen/_Stellensuche/verlauf.jsonl"),
     "postings": ("applications/_jobsearch/postings.json", "Bewerbungen/_Stellensuche/status.json"),
+    "ratings": ("applications/_jobsearch/ratings.json", "Bewerbungen/_Stellensuche/bewertungen.json"),
 }
 NAMES = {  # parts of file names
     "letter": ("letter", "Bewerbungsschreiben"),    # letter_X.md / Bewerbungsschreiben_X.md
@@ -74,6 +75,7 @@ FILE_KEYS = {
     "search_config": _SEARCH,
     "history": {"firma": "company", "titel": "title", "gefunden": "found"},
     "postings": {"grund": "reason", "geprueft": "checked"},
+    "ratings": {},
     "feedback_log": {"firma": "company", "antwort": "answer", "typ": "kind", "anbieter": "provider", "sitzung": "session",
                      "nachgetragen": "backfilled", "runden": "rounds"},
     "learnings_state": {"bis": "until"},
