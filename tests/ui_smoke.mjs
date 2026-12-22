@@ -23,6 +23,7 @@ try {
   for (let i = 0; i < 120 && !tab; i++) { await sleep(250); tab = await fetch(`http://127.0.0.1:${debugPort}/json/new?${base}/`, {method: "PUT"}).then(r => r.json()).catch(() => null); }
   const ws = new WebSocket(tab.webSocketDebuggerUrl); let id = 0; const pend = {}; const errs = [];
   ws.onmessage = m => { const d = JSON.parse(m.data); if (d.id && pend[d.id]) { pend[d.id](d.result); delete pend[d.id]; }
+    if (d.method === "Page.javascriptDialogOpening") ws.send(JSON.stringify({id: ++id, method: "Page.handleJavaScriptDialog", params: {accept: true}}));
     if (d.method === "Runtime.exceptionThrown") errs.push(d.params.exceptionDetails.exception?.description || d.params.exceptionDetails.text);
     // Some Chrome versions report the inline handler of the deliberate XSS probe below while DOMPurify parses it
     // (and block it); the probe itself checks that nothing ran, so a report from inside DOMPurify is not an error.
@@ -217,6 +218,109 @@ try {
     return !glided ? "no glide" : fades ? fades + " fades" : "steady"; })()`);
   check("the sliding highlight ends without a blink", blink === "steady", blink);
   check("HTML from a job search file is not executed", await ev(`window.__xss === undefined`) === true);
+  // Unsaved work: a slow, failing or conflicting server must not cost anything that was typed
+  await send("Page.enable");
+  await ev(`(() => { window._fetch = fetch; window._hold = null; window._calls = [];
+    window.nap = ms => new Promise(r => setTimeout(r, ms));
+    window.fetch = async (u, o) => { u = String(u); if (o?.method === "POST") _calls.push(u); const h = _hold && await _hold(u, o); return h || _fetch(u, o); };
+    window.bad = (status = 500) => Response.json({error: "test"}, {status});
+    window.toasts = () => [...document.querySelectorAll("#toasts .toast")].map(d => d.textContent).join(" | ");
+    window.noToasts = () => { document.querySelector("#toasts").innerHTML = ""; };
+    window.press = (el, k, o = {}) => el.dispatchEvent(new KeyboardEvent("keydown", {key: k, bubbles: true, cancelable: true, ...o})); })()`);
+  await ev(`setView("letters"); ed.setOption("readOnly", false); open(items[0].path)`); await sleep(500);
+  const typedOn = JSON.parse(await ev(`(async () => { noToasts(); const at = {line: ed.lastLine(), ch: 0};
+    _hold = async (u, o) => { if (o?.method === "POST" && u.endsWith("/api/letter")) { const r = await _fetch(u, o); await nap(300); return r; } };
+    ed.replaceRange("AAA ", at); const first = save(); await nap(60); ed.replaceRange("BBB ", at); const kept = save(); await first; await kept; await nap(50);
+    _hold = null; const d = await api("/api/letter?path=" + encodeURIComponent(cur.path));
+    return JSON.stringify([d.content.includes("BBB AAA "), dirtyEd, toasts()]); })().catch(e => JSON.stringify([false, String(e), ""]))`));
+  check("text typed during a save is saved by the next one, no false conflict", typedOn[0] && !typedOn[1] && !/geändert|changed/i.test(typedOn[2]), typedOn.join());
+  check("typing during a save stays unsaved", await ev(`(async () => { _hold = async (u, o) => { if (o?.method === "POST") await nap(200); };
+    ed.replaceRange("CCC ", {line: ed.lastLine(), ch: 0}); const p = save(); await nap(50); ed.replaceRange("DDD ", {line: ed.lastLine(), ch: 0}); await p; _hold = null; const was = dirtyEd; await save(); return was && !dirtyEd; })()`));
+  check("a late answer does not replace the letter chosen after it", await ev(`(async () => { const [a, b] = [items[1].path, items[2].path];
+    _hold = async u => { if (u.includes("/api/letter?path=" + encodeURIComponent(a))) await nap(350); };
+    const p = open(a).catch(() => {}); await nap(30); await open(b); await p; await nap(400); _hold = null; return cur.path === b; })()`), await ev(`cur.path`));
+  check("a letter that is not in the list yet opens and can be saved", await ev(`(async () => { const path = items[1].path; await open(items[0].path); items = items.filter(i => i.path !== path);
+    await open(path); ed.replaceRange(" ", {line: ed.lastLine(), ch: 0}); await save(); return cur?.path === path && !dirtyEd; })()`));
+  await ev(`_hold = null; refresh().then(() => open(items[0].path))`); await sleep(300);
+  const conflict = await ev(`(async () => { noToasts(); const path = cur.path, d = await api("/api/letter?path=" + encodeURIComponent(path));
+    await postJson("/api/letter", {path, content: d.content + "\\nfrom outside", mtime: d.mtime}); ed.replaceRange("mine", {line: 0, ch: 0}); await save().catch(() => {});
+    const n = document.querySelectorAll("#toasts .toast-act").length, kept = ed.getValue().startsWith("mine"); openPalette(); const pal = palItems[0].label === document.querySelector("#toasts .toast-act")?.textContent; closePalette();
+    document.querySelector("#toasts .toast-act")?.focus(); return JSON.stringify([n, kept, pal, document.activeElement.className]); })()`);
+  await tap("Enter", "Enter", "\r"); await sleep(500);
+  check("conflict: the toast's button discards and loads again, by keyboard too", conflict === '[1,true,true,"toast-act"]' && await ev(`!dirtyEd && ed.getValue().endsWith("from outside") && !document.querySelector("#toasts .conflict")`), conflict);
+  check("a status that cannot be saved says so", await ev(`(async () => { noToasts(); _hold = async (u, o) => o?.method === "POST" ? bad() : null; dirtyEd = dirtyFb = false; const b = document.querySelector("#bMarkFinal"); cur.status = "open"; b.click(); await nap(250); _hold = null; return /test/.test(toasts()); })()`), await ev(`toasts()`));
+  await ev(`(() => { noToasts(); focusList(); window._sel = sel; window._clicks = 0; const b = document.querySelector("#bPalette"); b.addEventListener("click", () => _clicks++, {once: true}); b.focus(); })()`);
+  await tap("Enter", "Enter", "\r"); await sleep(150);
+  check("Enter on a button presses it instead of opening the letter", await ev(`_clicks === 1 && document.querySelector("#palette").classList.contains("on")`), await ev(`_clicks`));
+  await tap("Escape", "Escape");
+  await ev(`_hold = null`);
+  // the dossier: notes being written survive every redraw and a conflict
+  await ev(`(async () => { setView("pipeline"); await loadPipe(); await openDossier(pitems[0].path); document.querySelector(".asec[data-key=notes] .edit").click(); const ta = document.querySelector(".asec[data-key=notes] textarea");
+    ta.value = "my long notes"; ta.dispatchEvent(new Event("input", {bubbles: true})); })()`);
+  const notes = `document.querySelector(".asec[data-key=notes] textarea")?.value`;
+  await ev(`(async () => { const b = document.querySelector("#aPhase button:not(.on)"); b.click(); await nap(700); })()`);
+  check("notes being written survive a change of phase", await ev(notes) === "my long notes", await ev(notes));
+  await ev(`(async () => { const p = dossier.path; closeDossier(); await openDossier(p); })()`);
+  check("notes being written survive closing the dossier, leaving asks", await ev(notes) === "my long notes" && await ev(`dossierDirty() && unsaved()`));
+  await ev(`(async () => { const p = dossier.path, l = await api("/api/log?path=" + encodeURIComponent(p)); await postJson("/api/log", {...l, path: p, preparation: "other tab"}); document.querySelector(".asec[data-key=notes] .edit").click(); await nap(600); })()`);
+  check("a conflict keeps the notes", await ev(notes) === "my long notes", await ev(notes));
+  await ev(`document.querySelector(".asec[data-key=notes] textarea")?.focus()`); await ev(`press(document.activeElement, "s", {ctrlKey: true, code: "KeyS"})`); await sleep(600);
+  check("Ctrl+S in the notes saves them", await ev(`api("/api/log?path=" + encodeURIComponent(dossier.path)).then(l => l.notes.trim() === "my long notes" && l.preparation.trim() === "other tab" && !dossierDirty())`));
+  await ev(`closeDossier()`);
+  // profile text
+  await ev(`setView("profile"); profileSection("text")`); await sleep(600);
+  await ev(`prEd.replaceRange("typed ", {line: 0, ch: 0}); prEd.focus(); press(prEd.getInputField(), "s", {ctrlKey: true, code: "KeyS", keyCode: 83})`); await sleep(500);
+  check("Ctrl+S in the profile text saves the profile", await ev(`api("/api/profile/file?key=" + prFile).then(d => d.content.startsWith("typed ") && !prDirty)`));
+  check("saving the details keeps unsaved profile text savable", await ev(`(async () => { noToasts(); prEd.replaceRange("more ", {line: 0, ch: 0}); document.querySelector("#prForm").requestSubmit(); await nap(900); const kept = prEd.getValue().startsWith("more "); return kept && await saveFile() && !prDirty; })()`), await ev(`toasts()`));
+  // job search
+  await ev(`setView("jobs"); setPane("config")`); await sleep(900);
+  check("search settings survive a change of a setting", await ev(`(async () => { const clean = !configDirty(); addSource({name: "Unsaved source", url: "https://example.com", on: true, match: "title"}); await setSetting({theme: S.theme}); await nap(500);
+    return clean && configDirty() && collectConfig().custom_sources.some(s => s.name === "Unsaved source"); })()`));
+  check("changing the folder asks about unsaved work", await ev(`(async () => { let asked = 0; window.confirm = () => { asked++; return false; }; _calls.length = 0; await applyRoot(S.root); document.querySelector("#bQuit").click(); await nap(100);
+    return asked === 2 && !_calls.some(u => /settings|quit/.test(u)) && !!document.querySelector("#main"); })()`));
+  await ev(`(async () => { await loadConfig(); setPane("results"); })()`); await sleep(400);
+  const filtered = await ev(`(async () => { let n = 0; const o = new MutationObserver(() => n++); o.observe(document.querySelector("#jcards"), {childList: true}); const i = document.querySelector("#jText");
+    for (const v of ["x", "xy", "xyz", "xyzq"]) { i.value = v; i.dispatchEvent(new Event("input")); await nap(20); } const early = n; await nap(300); const cards = document.querySelectorAll("#jcards .card").length; i.value = ""; i.dispatchEvent(new Event("input")); await nap(300); o.disconnect(); return JSON.stringify([early, cards]); })()`);
+  check("the job filter waits until typing stops", filtered === "[0,0]", filtered);
+  check("the job note is escaped", await ev(`(() => { const s = jdata.jobs.find(j => jnotes.has(j.note)), old = s.note; s.note = '<b id="inj">A</b>'; jnotes.add(s.note); renderCards(); const bad = !!document.querySelector("#inj"); jnotes.delete(s.note); s.note = old; renderCards(); return !bad; })()`));
+  const polls = await ev(`(async () => { let n = 0; _hold = async u => { if (!u.includes("/api/search/status")) return; n++; return n === 2 ? bad() : Response.json({state: n < 4 ? "running" : "done", log: [], next: 0, file: ""}); };
+    jactive = true; pollRun(); await nap(5200); const single = n; const ended = !document.querySelector("#bJStart").disabled;
+    n = 0; _hold = async u => { if (u.includes("/api/search/status")) { n++; return Response.json({state: "running", log: [], next: 0}); } }; pollRun(true); setPane("run"); setPane("run"); await nap(1900); const many = n;
+    _hold = async u => u.includes("/api/search/status") ? Response.json({state: "done", log: [], next: 0, file: ""}) : null; await nap(1700); _hold = null; setPane("results"); return JSON.stringify([single, ended, many]); })()`);
+  check("the run display survives a failed request and polls once", polls === "[4,true,4]", polls);
+  check("the run list works with the keyboard", await ev(`(() => { const r = document.querySelector("#jrunlist > div"); r.focus(); return document.activeElement === r && r.role === "button"; })()`));
+  // dialogs: named, focus inside, Tab stays inside, Esc closes only the dialog, focus goes back
+  check("every overlay is a named dialog", await ev(`[...document.querySelectorAll(".overlay:not(#fbhist) .sheet")].every(s => s.role === "dialog" && s.ariaModal === "true" && document.getElementById(s.getAttribute("aria-labelledby")))`));
+  await ev(`setView("letters"); document.querySelector("#bPalette").focus()`);
+  for (const o of ["newapp", "versions", "help", "diff", "libre", "followup"]) {
+    await ev(`document.querySelector("#bPalette").focus(); document.querySelector("#${o}").classList.add("on")`); await sleep(60);
+    const inside = `document.querySelector("#${o}").contains(document.activeElement)`, start = await ev(inside);
+    let all = true; for (let i = 0; i < 12; i++) { await ev(`press(document.activeElement, "Tab")`); all &&= await ev(`!!document.activeElement.closest("#${o}, #toasts")`); }
+    await ev(`document.querySelector("#${o} .sheet").focus()`); await tap("Escape", "Escape");
+    check(`dialog ${o}: keeps the focus, Esc closes it and gives the focus back`, start && all && await ev(`!document.querySelector("#${o}").classList.contains("on") && document.activeElement.id === "bPalette"`), `${start} ${all} ${await ev(`document.activeElement.id`)}`);
+  }
+  await ev(`$$(".overlay.on").forEach(o => o.classList.remove("on")); setView("letters"); setView("profile"); document.querySelector("#prnav button").focus(); document.querySelector("#fbhist .sheet").innerHTML = '<h2 id="fbhistT">x</h2>'; document.querySelector("#fbhist").classList.add("on")`); await sleep(60); await tap("Escape", "Escape");
+  check("Esc in the text dialog stays in the profile", await ev(`view === "profile" && !document.querySelector("#fbhist").classList.contains("on")`), await ev("view"));
+  check("the settings have named fields", await ev(`[...document.querySelectorAll("#settings input:not([type=hidden]), #settings select")].filter(i => !i.labels?.length && !i.ariaLabel && !i.getAttribute("aria-labelledby") && !i.title && !i.closest("[aria-label], [aria-labelledby]")).map(i => i.id || i.className).join()`) === "",
+    await ev(`[...document.querySelectorAll("#settings input:not([type=hidden]), #settings select")].filter(i => !i.labels?.length && !i.ariaLabel && !i.getAttribute("aria-labelledby") && !i.title && !i.closest("[aria-label], [aria-labelledby]")).map(i => i.id || i.className).join()`));
+  // contrast (WCAG AA, 4.5:1) in every theme, and with accents the user picks
+  const low = await ev(`(() => { const root = document.documentElement, was = root.dataset.theme, bad = [], cv = document.createElement("canvas").getContext("2d", {willReadFrequently: true});
+    const lum = c => { cv.fillStyle = c; cv.fillRect(0, 0, 1, 1); const [r, g, b] = [...cv.getImageData(0, 0, 1, 1).data].map(x => (x /= 255) <= .04045 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4); return .2126 * r + .7152 * g + .0722 * b; };
+    const con = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + .05) / (y + .05); }, v = n => getComputedStyle(root).getPropertyValue("--" + n).trim();
+    const test = (name, a, b) => { const c = con(v(a), v(b)); if (c < 4.5) bad.push(name + " " + a + "/" + b + " " + c.toFixed(2)); };
+    const names = [...new Set([...document.styleSheets].flatMap(s => [...s.cssRules]).map(r => r.selectorText?.match(/^:root\\[data-theme="([\\w-]+)"\\]$/)?.[1]).filter(Boolean)), "light"];
+    root.style.removeProperty("--accent"); root.style.removeProperty("--on-accent");
+    for (const n of names) { root.dataset.theme = n; for (const b of ["accent"]) test(n, "on-accent", b); for (const b of ["panel", "panel2", "bg"]) test(n, "err", b); }
+    for (const a of ["#ffff00", "#7c9cff", "#777777", "#3b63e0", "#000000", "#ffffff", "#e0287f", "#00aa55"]) { setAccent(a); test("picked " + a, "on-accent", "accent"); }
+    if (was) root.dataset.theme = was; else delete root.dataset.theme; setAccent(S.accent); return names.length < 20 ? "only " + names.length + " themes" : bad.join(", "); })()`);
+  check("text on the accent and errors have enough contrast in every theme", low === "", low);
+  // the folder change loads the page again; quitting leaves no timers that fail
+  await ev(`window._old = 1; window.confirm = () => true; applyRoot(S.root)`); await sleep(1500);
+  for (let i = 0; i < 40 && !(await ev(`typeof items !== "undefined" && items.length > 0`)); i++) await sleep(250);
+  check("a new folder starts with a fresh page", await ev(`window._old === undefined`));
+  await ev(`(() => { const f = fetch; window.fetch = (u, o) => String(u).endsWith("/api/quit") ? Promise.resolve(Response.json({ok: true})) : f(u, o); nudgeSoon(); document.querySelector("#bQuit").click(); })()`); await sleep(1500);
+  await ev(`window.dispatchEvent(new Event("pagehide")); document.dispatchEvent(new Event("visibilitychange"))`);
+  check("quitting shows the goodbye", await ev(`!!document.querySelector(".quitted")`));
   check("no script errors or CSP violations", errs.length === 0, errs.join(" | "));
   ws.close();
 } catch (e) {

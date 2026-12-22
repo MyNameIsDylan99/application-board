@@ -70,7 +70,7 @@
   </nav>
   <div class="railbottom">
     <a class="railbtn" href="https://github.com/MyNameIsDylan99/application-board" target="_blank" rel="noopener" title="GitHub"><svg><use href="#i-github"/></svg><span>GitHub</span></a>
-    <button id="bPalette" class="railbtn" data-i18n-title="palette"><svg><use href="#i-palette"/></svg><span data-i18n="palette">Suchen</span><kbd>Ctrl K</kbd></button>
+    <button id="bPalette" class="railbtn" data-i18n-title="palette"><svg><use href="#i-palette"/></svg><span id="palT" data-i18n="palette">Suchen</span><kbd>Ctrl K</kbd></button>
     <button id="bHelp" class="railbtn" data-i18n-title="help"><svg><use href="#i-help"/></svg><span data-i18n="help">Hilfe</span><kbd>?</kbd></button>
     <button id="bSettings" class="railbtn" data-view="settings" data-i18n-title="settings"><svg><use href="#i-settings"/></svg><span data-i18n="settings">Einstellungen</span><kbd>,</kbd></button>
   </div>
@@ -189,13 +189,13 @@
             <div class="seg pick" id="jEffort" role="group" aria-labelledby="jEffortL"><button type="button" data-v="" data-i18n="j_effort_default">Standard</button><button type="button" data-v="low">low</button><button type="button" data-v="medium">medium</button><button type="button" data-v="high">high</button><button type="button" data-v="xhigh">xhigh</button><button type="button" data-v="max">max</button></div></div>
           <div class="field wide"><div class="hint warnhint" data-i18n="j_model_hint"></div></div>
         </div></section>
-        <section><h2 data-i18n="j_scale">Bewertungsraster</h2><textarea id="jScale" rows="10"></textarea></section>
+        <section><h2 id="jScaleL" data-i18n="j_scale">Bewertungsraster</h2><textarea id="jScale" aria-labelledby="jScaleL" rows="10"></textarea></section>
         <div class="row"><button id="bJSave" class="primary" data-i18n="j_save">Speichern</button><span id="jcfgmsg" class="hint"></span></div>
         <section><h2 data-i18n="j_refs">Skill-Dateien</h2><div id="jrefs"></div></section>
       </div>
       <div id="jrun" hidden>
         <section>
-          <div class="row"><label data-i18n="j_mode">Modus</label><div class="seg pick" id="jMode" role="group"><button type="button" class="on" data-v="builtin" data-i18n="j_mode_builtin">Eingebaut (jedes Modell)</button><button type="button" data-v="claude" data-i18n="j_mode_claude">Claude Code (agentisch)</button></div>
+          <div class="row"><label id="jModeL" data-i18n="j_mode">Modus</label><div class="seg pick" id="jMode" role="group" aria-labelledby="jModeL"><button type="button" class="on" data-v="builtin" data-i18n="j_mode_builtin">Eingebaut (jedes Modell)</button><button type="button" data-v="claude" data-i18n="j_mode_claude">Claude Code (agentisch)</button></div>
             <button id="bJStart" class="primary" data-i18n="j_start">Suche starten</button><button id="bJStop" data-i18n="j_stop" hidden>Abbrechen</button><span id="jstate"></span></div>
           <div class="hint" data-i18n="j_mode_hint"></div>
           <div id="jcounters"></div>
@@ -385,13 +385,13 @@
       <span id="smsg" class="err"></span>
       <section data-sec="general">
         <h2 data-i18n="s_general">Allgemein</h2>
-        <div class="row"><label data-i18n="s_lang">Sprache</label><div class="seg pick" id="sLang" role="group"><button type="button" data-v="de">Deutsch</button><button type="button" data-v="en">English</button></div></div>
+        <div class="row"><label id="sLangL" data-i18n="s_lang">Sprache</label><div class="seg pick" id="sLang" role="group" aria-labelledby="sLangL"><button type="button" data-v="de">Deutsch</button><button type="button" data-v="en">English</button></div></div>
         <div class="row"><label for="sMail" data-i18n="s_mail">Mailprogramm</label><select id="sMail"></select></div>
         <div class="hint" data-i18n="s_mail_hint"></div>
         <div class="row"><label for="sAdv" data-i18n="s_adv">Erweiterte Optionen zeigen</label><input type="checkbox" role="switch" class="switch" id="sAdv"></div>
         <div class="hint" data-i18n="s_adv_hint"></div>
         <div class="row"><label data-i18n="s_layout">Layout</label><button id="bLayoutReset" data-i18n="s_layout_reset">Layout zurücksetzen</button></div>
-        <div class="row"><label data-i18n="s_update">Nach neuer Version fragen</label><input type="checkbox" role="switch" class="switch" id="sUpdate"></div>
+        <div class="row"><label for="sUpdate" data-i18n="s_update">Nach neuer Version fragen</label><input type="checkbox" role="switch" class="switch" id="sUpdate"></div>
         <div class="hint" data-i18n="s_update_hint"></div>
         <div class="row"><label data-i18n="s_quit">Board beenden</label><button id="bQuit" data-i18n="s_quit">Board beenden</button></div>
         <div class="hint" data-i18n="s_quit_hint"></div>
@@ -402,19 +402,19 @@
       </section>
       <section data-sec="look" hidden>
         <h2 data-i18n="s_look">Darstellung</h2>
-        <div class="row"><label data-i18n="s_theme">Theme</label><select id="sTheme"><option value="system" data-i18n="th_system">System</option><option value="light" data-i18n="th_light">Hell</option><option value="dark" data-i18n="th_dark">Dunkel</option></select></div>
-        <div class="row"><label data-i18n="s_accent">Akzentfarbe</label><span class="swatches" id="swatches"></span><input type="color" id="sAccent"></div>
-        <div class="row"><label data-i18n="s_font_ui">Schrift der Oberfläche</label><span class="fontpick"><input id="sFontUi" data-i18n-ph="s_font_default" autocomplete="off" spellcheck="false"><button type="button" class="fdrop" aria-label="▾">▾</button><div class="flist" hidden></div></span></div>
-        <div class="row"><label data-i18n="s_font_mono">Schrift im Editor und für Code</label><span class="fontpick"><input id="sFontMono" data-i18n-ph="s_font_default" autocomplete="off" spellcheck="false"><button type="button" class="fdrop" aria-label="▾">▾</button><div class="flist" hidden></div></span></div>
-        <div class="row"><label data-i18n="s_anim">Animationen</label><input type="checkbox" role="switch" class="switch" id="sAnim"></div>
-        <div class="row" id="rFontSys"><label data-i18n="s_fonts_load">Installierte Schriften vorschlagen</label><input type="checkbox" role="switch" class="switch" id="sFontSys"></div>
+        <div class="row"><label for="sTheme" data-i18n="s_theme">Theme</label><select id="sTheme"><option value="system" data-i18n="th_system">System</option><option value="light" data-i18n="th_light">Hell</option><option value="dark" data-i18n="th_dark">Dunkel</option></select></div>
+        <div class="row"><label for="sAccent" data-i18n="s_accent">Akzentfarbe</label><span class="swatches" id="swatches"></span><input type="color" id="sAccent"></div>
+        <div class="row"><label for="sFontUi" data-i18n="s_font_ui">Schrift der Oberfläche</label><span class="fontpick"><input id="sFontUi" data-i18n-ph="s_font_default" autocomplete="off" spellcheck="false"><button type="button" class="fdrop" aria-label="▾">▾</button><div class="flist" hidden></div></span></div>
+        <div class="row"><label for="sFontMono" data-i18n="s_font_mono">Schrift im Editor und für Code</label><span class="fontpick"><input id="sFontMono" data-i18n-ph="s_font_default" autocomplete="off" spellcheck="false"><button type="button" class="fdrop" aria-label="▾">▾</button><div class="flist" hidden></div></span></div>
+        <div class="row"><label for="sAnim" data-i18n="s_anim">Animationen</label><input type="checkbox" role="switch" class="switch" id="sAnim"></div>
+        <div class="row" id="rFontSys"><label for="sFontSys" data-i18n="s_fonts_load">Installierte Schriften vorschlagen</label><input type="checkbox" role="switch" class="switch" id="sFontSys"></div>
         <div class="hint" data-i18n="s_font_hint"></div>
       </section>
       <section data-sec="editor" hidden>
         <h2 data-i18n="h_editor">Editor</h2>
-        <div class="row" id="rVim"><label data-i18n="s_vim">Vim-Modus</label><input type="checkbox" role="switch" class="switch" id="sVim"></div>
+        <div class="row" id="rVim"><label for="sVim" data-i18n="s_vim">Vim-Modus</label><input type="checkbox" role="switch" class="switch" id="sVim"></div>
         <div class="hint" id="hVim" data-i18n="s_vim_hint"></div>
-        <div class="row"><label data-i18n="s_spell">Rechtschreibprüfung</label><input type="checkbox" role="switch" class="switch" id="sSpell"></div>
+        <div class="row"><label for="sSpell" data-i18n="s_spell">Rechtschreibprüfung</label><input type="checkbox" role="switch" class="switch" id="sSpell"></div>
         <div class="hint" data-i18n="s_spell_hint"></div>
       </section>
       <section data-sec="ai" hidden>
@@ -427,29 +427,29 @@
         <div id="plist"></div>
         <div class="row adv-only"><button id="bPAdd" data-i18n="p_add">Anbieter hinzufügen</button></div>
         <form id="pform" hidden>
-          <div class="row"><label data-i18n="p_name">Name</label><input id="pName" required><input type="hidden" id="pId"></div>
-          <div class="row"><label data-i18n="p_type">Typ</label><div class="seg pick" id="pType" role="group"><button type="button" data-v="claude-code">claude-code</button><button type="button" data-v="anthropic">anthropic</button><button type="button" data-v="openai-compatible">openai-compatible</button><button type="button" data-v="gemini">gemini</button><button type="button" data-v="cli">cli</button></div><span id="ptypehint" class="hint"></span></div>
+          <div class="row"><label for="pName" data-i18n="p_name">Name</label><input id="pName" required><input type="hidden" id="pId"></div>
+          <div class="row"><label id="pTypeL" data-i18n="p_type">Typ</label><div class="seg pick" id="pType" role="group" aria-labelledby="pTypeL"><button type="button" data-v="claude-code">claude-code</button><button type="button" data-v="anthropic">anthropic</button><button type="button" data-v="openai-compatible">openai-compatible</button><button type="button" data-v="gemini">gemini</button><button type="button" data-v="cli">cli</button></div><span id="ptypehint" class="hint"></span></div>
           <div class="row" data-for="openai-compatible"><label data-i18n="p_templates">Vorlagen</label><span id="ptemplates"></span></div>
-          <div class="row" data-for="claude-code anthropic openai-compatible gemini"><label data-i18n="p_model">Modell</label><input id="pModel" list="pModels" autocomplete="off"><datalist id="pModels"></datalist><span id="pModelsInfo" class="hint"></span></div>
-          <div class="row" data-for="anthropic openai-compatible gemini"><label data-i18n="p_base">Basis-URL</label><input id="pBase" class="wideinput"></div>
-          <div class="row" data-for="anthropic openai-compatible gemini"><label data-i18n="p_key">API-Key</label><input id="pKey" type="password" autocomplete="off"><span id="pKeyMasked" class="hint"></span><label class="sw"><input type="checkbox" role="switch" class="switch" id="pClearKey"> <span data-i18n="p_clear_key">Key entfernen</span></label></div>
+          <div class="row" data-for="claude-code anthropic openai-compatible gemini"><label for="pModel" data-i18n="p_model">Modell</label><input id="pModel" list="pModels" autocomplete="off"><datalist id="pModels"></datalist><span id="pModelsInfo" class="hint"></span></div>
+          <div class="row" data-for="anthropic openai-compatible gemini"><label for="pBase" data-i18n="p_base">Basis-URL</label><input id="pBase" class="wideinput"></div>
+          <div class="row" data-for="anthropic openai-compatible gemini"><label for="pKey" data-i18n="p_key">API-Key</label><input id="pKey" type="password" autocomplete="off"><span id="pKeyMasked" class="hint"></span><label class="sw"><input type="checkbox" role="switch" class="switch" id="pClearKey"> <span data-i18n="p_clear_key">Key entfernen</span></label></div>
           <div class="hint" data-for="anthropic openai-compatible gemini" data-i18n="p_key_hint"></div>
-          <div class="row" data-for="cli"><label data-i18n="p_cmd">Kommando</label><input id="pCmd" class="wideinput"></div>
+          <div class="row" data-for="cli"><label for="pCmd" data-i18n="p_cmd">Kommando</label><input id="pCmd" class="wideinput"></div>
           <div class="hint" data-for="cli" data-i18n="p_cmd_hint"></div>
-          <div class="row adv-only" data-for="anthropic openai-compatible gemini"><label data-i18n="p_temp">Temperatur</label><input id="pTemp" type="number" step="0.1" min="0" max="2"><label data-i18n="p_max">Max. Tokens</label><input id="pMax" type="number" min="1"></div>
+          <div class="row adv-only" data-for="anthropic openai-compatible gemini"><label for="pTemp" data-i18n="p_temp">Temperatur</label><input id="pTemp" type="number" step="0.1" min="0" max="2"><label for="pMax" data-i18n="p_max">Max. Tokens</label><input id="pMax" type="number" min="1"></div>
           <div class="row"><button type="submit" class="primary" data-i18n="save">Speichern</button><button type="button" id="bPCancel" data-i18n="cancel">Abbrechen</button><span id="pmsg" class="err"></span></div>
         </form>
         <h3 class="grp" data-i18n="p_tasks">Aufgaben</h3>
-        <div class="row"><label data-i18n="t_feedback">Feedback umsetzen</label><select id="tFeedback" data-task="feedback"></select></div>
-        <div class="row"><label data-i18n="t_rate">Stellen bewerten</label><select id="tRate" data-task="rate" data-optional="t_rate_none"></select></div>
-        <div class="row"><label data-i18n="t_draft">Bewerbung entwerfen</label><select id="tDraft" data-task="draft" data-optional="t_draft_none"></select></div>
-        <div class="row"><label data-i18n="t_profile">Profil und Stil vorschlagen</label><select id="tProfile" data-task="profile"></select></div>
-        <div class="row"><label data-i18n="t_learnings">Learnings zusammenfassen</label><select id="tLearnings" data-task="learnings"></select></div>
-        <div class="row"><label data-i18n="t_prepare">Gesprächsvorbereitung</label><select id="tPrepare" data-task="prepare"></select></div>
-        <div class="row"><label data-i18n="t_followup">Nachfass-Mail entwerfen</label><select id="tFollowup" data-task="followup"></select></div>
-        <div class="row"><label data-i18n="t_check">Endkontrolle beim Erstellen der PDFs</label><select id="tCheck" data-task="check" data-optional></select></div>
+        <div class="row"><label for="tFeedback" data-i18n="t_feedback">Feedback umsetzen</label><select id="tFeedback" data-task="feedback"></select></div>
+        <div class="row"><label for="tRate" data-i18n="t_rate">Stellen bewerten</label><select id="tRate" data-task="rate" data-optional="t_rate_none"></select></div>
+        <div class="row"><label for="tDraft" data-i18n="t_draft">Bewerbung entwerfen</label><select id="tDraft" data-task="draft" data-optional="t_draft_none"></select></div>
+        <div class="row"><label for="tProfile" data-i18n="t_profile">Profil und Stil vorschlagen</label><select id="tProfile" data-task="profile"></select></div>
+        <div class="row"><label for="tLearnings" data-i18n="t_learnings">Learnings zusammenfassen</label><select id="tLearnings" data-task="learnings"></select></div>
+        <div class="row"><label for="tPrepare" data-i18n="t_prepare">Gesprächsvorbereitung</label><select id="tPrepare" data-task="prepare"></select></div>
+        <div class="row"><label for="tFollowup" data-i18n="t_followup">Nachfass-Mail entwerfen</label><select id="tFollowup" data-task="followup"></select></div>
+        <div class="row"><label for="tCheck" data-i18n="t_check">Endkontrolle beim Erstellen der PDFs</label><select id="tCheck" data-task="check" data-optional></select></div>
         <div class="hint" data-i18n="t_check_hint"></div>
-        <div class="row"><label data-i18n="t_facts">Fakten-Check per KI</label><select id="tFacts" data-task="facts" data-optional></select></div>
+        <div class="row"><label for="tFacts" data-i18n="t_facts">Fakten-Check per KI</label><select id="tFacts" data-task="facts" data-optional></select></div>
         <div class="hint" data-i18n="t_facts_hint"></div>
         <h3 class="grp" data-i18n="u_title">Verbrauch</h3>
         <div class="hint" data-i18n="u_hint"></div>
@@ -460,9 +460,9 @@
         <div id="keyset"></div>
       </section>
       <section data-sec="folder" hidden>
-        <h2 data-i18n="s_folder">Ordner</h2>
+        <h2 id="rootL" data-i18n="s_folder">Ordner</h2>
         <div class="hint" data-i18n="s_folder_hint"></div>
-        <div class="row"><input id="rootPath"><button id="bRootApply" class="primary" data-i18n="s_apply">Übernehmen</button><button id="bBrowse" data-i18n="s_browse">Durchsuchen</button></div>
+        <div class="row"><input id="rootPath" aria-labelledby="rootL"><button id="bRootApply" class="primary" data-i18n="s_apply">Übernehmen</button><button id="bBrowse" data-i18n="s_browse">Durchsuchen</button></div>
         <div id="rootErr" class="err"></div>
         <div id="browser" hidden>
           <div class="row"><button id="bDirUp" data-i18n="s_up">Nach oben</button><button id="bDirUse" class="primary" data-i18n="s_use">Diesen Ordner nehmen</button></div>
@@ -488,8 +488,8 @@
 <!-- app.js moves the panels into the zones -->
 <div id="panels" hidden>
   <section class="panel" data-panel="list">
-    <div class="phead"><span data-i18n="p_list">Liste</span><button id="bNew" class="mini" data-i18n-title="new_app" title="Neue Bewerbung"><svg><use href="#i-plus"/></svg></button><button id="bSearch" class="mini" data-i18n-title="h_search" title="Liste filtern"><svg><use href="#i-jobs"/></svg></button><button id="listSort" class="mini" data-i18n-title="sort_title"></button><button id="bArchive" class="mini" data-i18n-title="archive_show_title"><svg><use href="#i-archive"/></svg></button><span class="seg mini" id="listSeg"><button data-lm="list" class="on" data-i18n-title="view_list"><svg><use href="#i-list"/></svg></button><button data-lm="board" data-i18n-title="view_board"><svg><use href="#i-board"/></svg></button></span><button class="pmax" data-i18n-title="max"><svg><use href="#i-max"/></svg></button><button class="phide" data-i18n-title="hide"><svg><use href="#i-close"/></svg></button></div>
-    <div class="pbody"><input id="search" type="search" autocomplete="off" data-i18n-ph="search" placeholder="Suchen (Firma oder Titel)"><nav id="list" tabindex="0"></nav><div id="board" hidden></div><div id="listEmpty" class="empty" hidden><p data-i18n="empty_list"></p><button data-i18n="empty_list_action"></button></div></div>
+    <div class="phead"><span id="listT" data-i18n="p_list">Liste</span><button id="bNew" class="mini" data-i18n-title="new_app" title="Neue Bewerbung"><svg><use href="#i-plus"/></svg></button><button id="bSearch" class="mini" data-i18n-title="h_search" title="Liste filtern"><svg><use href="#i-jobs"/></svg></button><button id="listSort" class="mini" data-i18n-title="sort_title"></button><button id="bArchive" class="mini" data-i18n-title="archive_show_title"><svg><use href="#i-archive"/></svg></button><span class="seg mini" id="listSeg"><button data-lm="list" class="on" data-i18n-title="view_list"><svg><use href="#i-list"/></svg></button><button data-lm="board" data-i18n-title="view_board"><svg><use href="#i-board"/></svg></button></span><button class="pmax" data-i18n-title="max"><svg><use href="#i-max"/></svg></button><button class="phide" data-i18n-title="hide"><svg><use href="#i-close"/></svg></button></div>
+    <div class="pbody"><input id="search" type="search" autocomplete="off" data-i18n-ph="search" placeholder="Suchen (Firma oder Titel)"><div id="list" tabindex="0" role="listbox" aria-labelledby="listT"></div><div id="board" tabindex="0" role="listbox" aria-labelledby="listT" hidden></div><div id="listEmpty" class="empty" hidden><p data-i18n="empty_list"></p><button data-i18n="empty_list_action"></button></div></div>
   </section>
   <section class="panel" data-panel="editor">
     <div class="phead"><span data-i18n="p_editor">Brief</span><button class="pmax" data-i18n-title="max"><svg><use href="#i-max"/></svg></button><button class="phide" data-i18n-title="hide"><svg><use href="#i-close"/></svg></button></div>
@@ -505,9 +505,9 @@
   </section>
 </div>
 
-<div id="setup" class="overlay"><div class="sheet setup-sheet">
+<div id="setup" class="overlay"><div class="sheet setup-sheet" role="dialog" aria-modal="true" aria-labelledby="setupT" tabindex="-1">
   <img src="/icon.svg" width="56" height="56" alt="">
-  <h2 data-i18n="su_title">Willkommen beim Application Board</h2>
+  <h2 id="setupT" data-i18n="su_title">Willkommen beim Application Board</h2>
   <p data-i18n="su_text"></p>
   <div class="seg" id="setupMode"><button data-m="new" class="on" data-i18n="su_new">Neuen Ordner anlegen</button><button data-m="open" data-i18n="su_open">Vorhandenen Ordner öffnen</button></div>
   <label class="setup-field"><span data-i18n="su_path">Ordner</span><input id="setupPath" autocomplete="off"></label>
@@ -520,9 +520,9 @@
   <p id="setupError" class="err"></p>
   <div class="btns"><button class="primary" id="setupGo" data-i18n="su_go">Los geht's</button></div>
 </div></div>
-<div id="fbhist" class="overlay"><div class="sheet"></div></div>
-<div id="help" class="overlay"><div class="sheet">
-  <div class="sheethead"><b data-i18n="h_title">Tastatur</b><button class="icon close" data-i18n-title="close"><svg><use href="#i-close"/></svg></button></div>
+<div id="fbhist" class="overlay"><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="fbhistT" tabindex="-1"></div></div>
+<div id="help" class="overlay"><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="helpT" tabindex="-1">
+  <div class="sheethead"><b id="helpT" data-i18n="h_title">Tastatur</b><button class="icon close" data-i18n-title="close"><svg><use href="#i-close"/></svg></button></div>
   <div class="hgrid">
     <div id="hkeys" class="hkeys"></div>
     <section class="vim-only"><h3 data-i18n="k_ex">Vim-Befehle im Editor</h3>
@@ -539,14 +539,14 @@
   </div>
 </div></div>
 
-<div id="libre" class="overlay"><div class="sheet">
-  <div class="sheethead"><b data-i18n="lo_title"></b><button class="icon close" data-i18n-title="close"><svg><use href="#i-close"/></svg></button></div>
+<div id="libre" class="overlay"><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="libreT" tabindex="-1">
+  <div class="sheethead"><b id="libreT" data-i18n="lo_title"></b><button class="icon close" data-i18n-title="close"><svg><use href="#i-close"/></svg></button></div>
   <p data-i18n="lo_text"></p>
   <ol><li><span data-i18n="lo_s1"></span> <a href="https://www.libreoffice.org/download/" target="_blank" rel="noopener">libreoffice.org</a></li><li data-i18n="lo_s2"></li><li data-i18n="lo_s3"></li></ol>
   <div class="btns"><span id="loMsg" role="status"></span><button id="bLoCheck" class="primary" data-i18n="lo_check"></button></div>
 </div></div>
-<div id="newapp" class="overlay"><div class="sheet">
-  <div class="sheethead"><b data-i18n="new_app">Neue Bewerbung</b><button class="icon close" data-i18n-title="close"><svg><use href="#i-close"/></svg></button></div>
+<div id="newapp" class="overlay"><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="newappT" tabindex="-1">
+  <div class="sheethead"><b id="newappT" data-i18n="new_app">Neue Bewerbung</b><button class="icon close" data-i18n-title="close"><svg><use href="#i-close"/></svg></button></div>
   <p class="hint" data-i18n="new_app_hint"></p>
   <form id="newForm" class="prform">
     <label class="wide"><span data-i18n="new_link">Link zur Anzeige</span><input name="url" type="url" placeholder="https://"></label>
@@ -557,13 +557,13 @@
     <div class="wide btns"><span id="newErr" class="err"></span><button type="button" id="newPlain" data-i18n="new_plain">Ohne KI anlegen</button><button type="submit" class="primary" data-i18n="new_go">Entwurf schreiben</button></div>
   </form>
 </div></div>
-<div id="versions" class="overlay"><div class="sheet">
-  <div class="sheethead"><b data-i18n="versions">Frühere Fassungen</b><button class="icon close" data-i18n-title="close"><svg><use href="#i-close"/></svg></button></div>
+<div id="versions" class="overlay"><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="versionsT" tabindex="-1">
+  <div class="sheethead"><b id="versionsT" data-i18n="versions">Frühere Fassungen</b><button class="icon close" data-i18n-title="close"><svg><use href="#i-close"/></svg></button></div>
   <p class="hint" data-i18n="versions_hint"></p>
-  <div class="vgrid"><div id="vList"></div><pre id="vDiff"></pre></div>
+  <div class="vgrid"><div id="vList"></div><pre id="vDiff" tabindex="0"></pre></div>
   <div class="btns"><button id="bVRestore" class="primary" data-i18n="versions_restore" disabled>In den Editor übernehmen</button></div>
 </div></div>
-<div id="followup" class="overlay"><div class="sheet">
+<div id="followup" class="overlay"><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="fuTitle" tabindex="-1">
   <div class="sheethead"><b id="fuTitle" data-i18n="fu_title">Nachfass-Mail</b><button class="icon close" data-i18n-title="close"><svg><use href="#i-close"/></svg></button></div>
   <div class="prform">
     <label class="wide"><span data-i18n="fu_to">An</span><input id="fuTo" type="email"></label>
@@ -573,13 +573,13 @@
   <p id="fuFiles" class="hint" hidden></p>
   <div class="btns"><button id="fuCopy" data-i18n="fu_copy">Kopieren</button><button id="fuNote" data-i18n="fu_note">Als Notiz speichern</button><a id="fuMail" class="btn" data-i18n="fu_mail">Im Mailprogramm öffnen</a><button id="fuTb" class="primary" data-i18n="fu_tb" hidden>In Thunderbird öffnen</button><button id="fuFolder" data-i18n="fu_folder" hidden>PDFs im Ordner zeigen</button></div>
 </div></div>
-<div id="diff" class="overlay"><div class="sheet">
-  <div class="sheethead"><b data-i18n="diff_title">Änderung von Claude</b><button id="bDiffClose" class="icon close" data-i18n-title="close"><svg><use href="#i-close"/></svg></button></div>
-  <pre id="diffBody"></pre>
+<div id="diff" class="overlay"><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="diffT" tabindex="-1">
+  <div class="sheethead"><b id="diffT" data-i18n="diff_title">Änderung von Claude</b><button id="bDiffClose" class="icon close" data-i18n-title="close"><svg><use href="#i-close"/></svg></button></div>
+  <pre id="diffBody" tabindex="0"></pre>
   <div class="btns"><button id="bUndo" data-i18n="undo">Rückgängig</button><button id="bDiffClose2" class="primary" data-i18n="close">Schliessen</button></div>
 </div></div>
 
-<div id="palette" class="overlay"><div class="sheet pal">
+<div id="palette" class="overlay"><div class="sheet pal" role="dialog" aria-modal="true" aria-labelledby="palT" tabindex="-1">
   <input id="palIn" data-i18n-ph="pal_ph" placeholder="Befehl, Bereich oder Firma …" autocomplete="off" spellcheck="false">
   <div id="palList"></div>
   <div class="palfoot"><kbd>&uarr;</kbd><kbd>&darr;</kbd><span data-i18n="pal_nav"></span><kbd>Enter</kbd><span data-i18n="pal_run"></span><kbd>Esc</kbd><span data-i18n="close"></span></div>
