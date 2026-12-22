@@ -59,7 +59,7 @@ function translate() {
   renderList(); header(); jobUi(); rules(); chips(); bar(); fillThemes();
   if (S.providers) renderProviders();
   if (jdata) { renderCards(); renderRuns(); }
-  if (jcfg) renderConfig();
+  if (jcfg) { collectConfig(); renderConfig(); }  // the form is built anew: keep what is not saved yet
   if (typeof applyKeys === "function") applyKeys();
   if (typeof profLoaded !== "undefined" && profLoaded) translateProfile();
   if (typeof dossier !== "undefined" && dossier && dossier.lang !== S.lang) renderDossier();
@@ -108,6 +108,13 @@ for (const [cm, name] of [[ed, "mode_letter"], [fb, "mode_feedback"]]) {
 }
 
 function msg(tx, err) { toast(tx, err); }
+// shown: the error already has its own toast (save, open)
+const fail = p => Promise.resolve(p).catch(e => { if (!e.shown) msg(t("error") + e.message, true); });
+const shown = e => { msg(t("error") + e.message, true); return Object.assign(e, {shown: true}); };
+// A file changed on disk while it was edited here: one toast with the way out (its button is also in the search, Ctrl+K)
+function conflictToast(reload) { clearConflict(); toast(t("conflict"), true, {label: t("conflict_reload"), fn: reload}).classList.add("conflict"); }
+const clearConflict = () => $("#toasts .conflict")?.remove();
+const reloadLetter = path => open(path, true).then(() => msg(t("reloaded")));
 function toast(tx, err, act) {
   const box = $("#toasts"), d = document.createElement("div");
   d.className = "toast" + (err ? " err" : ""); d.setAttribute("role", err ? "alert" : "status");
@@ -117,7 +124,7 @@ function toast(tx, err, act) {
   if (act) {  // e.g. accept a suggestion right away
     const b = document.createElement("button");
     b.className = "toast-act"; b.textContent = act.label;
-    b.onclick = () => { d.remove(); act.fn(); };
+    b.onclick = () => { d.remove(); fail(act.fn()); };
     d.lastElementChild.before(b);
   }
   box.append(d);
@@ -176,7 +183,7 @@ async function refresh() {
 
 function itemChips(it) {
   const days = it.since ? Math.floor((Date.now() - new Date(it.since)) / 864e5) : 0;
-  return (it.pinned ? `<i class="pin" title="${t("pinned")}">📌</i>` : "") + (it.score ? `<i class="score ${it.note || ""}" title="${t("j_score")}${it.note ? ", " + it.note : ""}">${it.score}/10</i>` : "") + (finalizing.has(it.path) ? `<i class="run">${t("finalizing")}</i>` : running.has(it.path) ? `<i class="run">${t("ai_short")}</i>` : it.feedback ? `<i class="fb">FB</i>` : "") + (it.pdf ? `<i class="pdf">PDF</i>` : "") +
+  return (it.pinned ? `<i class="pin" title="${t("pinned")}">📌</i>` : "") + (it.score ? `<i class="score ${esc(it.note || "")}" title="${t("j_score")}${it.note ? ", " + esc(it.note) : ""}">${it.score}/10</i>` : "") + (finalizing.has(it.path) ? `<i class="run">${t("finalizing")}</i>` : running.has(it.path) ? `<i class="run">${t("ai_short")}</i>` : it.feedback ? `<i class="fb">FB</i>` : "") + (it.pdf ? `<i class="pdf">PDF</i>` : "") +
     (days > 1 ? `<i>${days} ${t("days")}</i>` : "");
 }
 let boardMode = false;
@@ -197,11 +204,13 @@ function renderList() {
     const g = o.filter(i => i.status === k);
     const sec = document.createElement(boardMode ? "div" : "section");
     sec.className = boardMode ? "bcol" : ""; sec.dataset.status = k;
+    sec.role = "group"; sec.ariaLabel = t("col_" + k);
     sec.innerHTML = `<h2>${t("col_" + k)}<span>${g.length}</span></h2>`;
     for (const it of g) {
       const idx = o.indexOf(it), d = document.createElement("div");
       d.className = (boardMode ? "bcard" : "item") + (idx === sel ? " sel" : "") + (it.status === "archived" ? " archived" : "");
       d.innerHTML = `<b>${esc(it.company)}</b><small>${esc(it.title || it.file)}</small><div class="chips">${itemChips(it)}</div>`;
+      d.role = "option"; d.id = "opt" + idx; d.ariaSelected = idx === sel;
       d.onclick = () => go(idx);
       if (boardMode) {
         d.draggable = true;
@@ -213,10 +222,11 @@ function renderList() {
     if (boardMode) {
       sec.ondragover = e => { e.preventDefault(); e.dataTransfer.dropEffect = "move"; sec.classList.add("over"); };
       sec.ondragleave = () => sec.classList.remove("over");
-      sec.ondrop = e => { e.preventDefault(); sec.classList.remove("over"); const it = items.find(i => i.path === e.dataTransfer.getData("text/plain")); if (!it) return; (k === "final" && it.status === "open" ? finalizeLetter(it) : setStatusFor(it, k)).catch(err => msg(t("error") + err.message, true)); };
+      sec.ondrop = e => { e.preventDefault(); sec.classList.remove("over"); const it = items.find(i => i.path === e.dataTransfer.getData("text/plain")); if (!it) return; fail(k === "final" && it.status === "open" ? finalizeLetter(it) : setStatusFor(it, k)); };
     }
     (boardMode ? bd : el).append(sec);
   }
+  (boardMode ? bd : el).setAttribute("aria-activedescendant", "opt" + sel);
   if (filter && items.length && !o.length) {
     const p = document.createElement("p"); p.className = "hint nohit";
     p.innerHTML = `${esc(t("no_hits"))} „${esc(search.value)}“ <button>${esc(t("clear_filter"))}</button>`;
@@ -272,12 +282,22 @@ function header() {
   $("#edEmpty").hidden = !!cur;
 }
 
-async function open(path, force) {
+let openSeq = 0;
+async function open(path, force) {  // force: read the open letter again, without saving
+  const n = force ? 0 : ++openSeq, stale = () => force ? cur?.path !== path : n !== openSeq;  // another letter was chosen meanwhile
   if (!force && cur?.path === path) return;
-  if (!force && (dirtyEd || dirtyFb)) await save();
-  const d = await api("/api/letter?path=" + encodeURIComponent(path));
-  savePos();
-  cur = items.find(i => i.path === path);
+  const known = () => items.find(i => i.path === path);
+  let d;
+  try {
+    d = await api("/api/letter?path=" + encodeURIComponent(path));
+    if (!known()) await refresh();  // created outside this tab
+    if (!known()) throw new Error(t("letter_unknown"));
+  } catch (e) { if (stale()) return; throw shown(e); }
+  while (!force && !stale() && cur && (dirtyEd || dirtyFb)) await (saving || save());  // also what was typed while loading
+  if (stale()) return;
+  savePos(); clearConflict();
+  cur = known();
+  if (ordered().includes(cur) && ordered()[sel] !== cur) { sel = ordered().indexOf(cur); renderList(); }
   loading = true;
   ed.setValue(d.content); ed.clearHistory();
   fb.setValue(d.feedback); fb.clearHistory();
@@ -294,29 +314,42 @@ async function open(path, force) {
   header(); bar(); rules(); if (preview) renderPreview();
 }
 
+let saving = null;
 async function save() {
   if (!cur) return;
-  const b = {path: cur.path};
+  const waited = !!saving;
+  while (saving) await saving.catch(() => {});  // the running save brings the new mtime
+  if (!dirtyEd && !dirtyFb) { if (!waited) msg(t("nothing")); return; }
+  saving = saveNow();
+  try { await saving; } finally { saving = null; }
+}
+async function saveNow() {
+  const path = cur.path, b = {path};
   if (dirtyEd) { b.content = ed.getValue(); b.mtime = mtime; }
   if (dirtyFb) b.feedback = fb.getValue();
-  if (!("content" in b) && !("feedback" in b)) { msg(t("nothing")); return; }
   try {
     const r = await post(b);
-    if (r.mtime) mtime = r.mtime;
-    dirtyEd = dirtyFb = false;
+    if (cur?.path === path) {
+      if (r.mtime) mtime = r.mtime;
+      if (ed.getValue() === b.content) dirtyEd = false;  // text typed during the save stays unsaved
+      if (fb.getValue() === b.feedback) dirtyFb = false;
+    }
+    clearConflict();
     msg(t("saved") + " " + new Date().toLocaleTimeString(locale()));
     await refresh(); bar();
   } catch (e) {
-    msg(e.status === 409 ? t("conflict") : t("error") + e.message, true);
-    throw e;
+    if (e.status !== 409) throw shown(e);
+    conflictToast(() => reloadLetter(path));
+    throw Object.assign(e, {shown: true});
   }
 }
 
 async function setStatus(s) {
-  if (!cur || cur.status === s) return;
+  const it = cur;  // another letter can be open once the save is done
+  if (!it || it.status === s) return;
   if (dirtyEd || dirtyFb) await save();
-  await post({path: cur.path, status: s});
-  msg(`${cur.company}: ${t("st_" + s)}`);
+  await post({path: it.path, status: s});
+  msg(`${it.company}: ${t("st_" + s)}`);
   await refresh();
 }
 
@@ -325,7 +358,7 @@ function go(i) {
   if (!o.length) return;
   sel = Math.max(0, Math.min(o.length - 1, i));
   renderList();
-  open(o[sel].path).catch(() => {});
+  open(o[sel].path).catch(() => { const k = ordered().indexOf(cur); if (k >= 0) { sel = k; renderList(); } });  // the old letter stays open, so mark that one
 }
 function step(d) { go(sel + d); }
 // next visible panel in a direction, measured by the real position on screen (the layout can be rearranged freely)
@@ -353,7 +386,7 @@ function panelJump(dir) {
   const id = best.dataset.panel;
   ({list: focusList, editor: focusEd, feedback: focusFb}[id] || (() => { $("#pv").focus(); setActive("preview"); }))();
 }
-function focusList() { if (view !== "letters") setView("letters"); ensureVisible("list"); ed.getInputField().blur(); fb.getInputField().blur(); $("#list").focus(); setActive("list"); mode = t("mode_list"); bar(); }
+function focusList() { if (view !== "letters") setView("letters"); ensureVisible("list"); ed.getInputField().blur(); fb.getInputField().blur(); $(boardMode ? "#board" : "#list").focus(); setActive("list"); mode = t("mode_list"); bar(); }
 function focusEd() { if (!cur) return; if (view !== "letters") setView("letters"); ensureVisible("editor"); ed.focus(); }
 function focusFb() { if (!cur) return; if (view !== "letters") setView("letters"); ensureVisible("feedback"); fb.focus(); }
 function setActive(id) { activePanel = id; for (const p of $$(".panel")) p.classList.toggle("focus", p.dataset.panel === id); }
@@ -452,15 +485,15 @@ V.defineEx("wq", "wq", () => save().then(focusList).catch(() => {}));
 V.defineEx("x", "x", () => save().then(focusList).catch(() => {}));
 V.defineEx("quit", "q", focusList);
 V.defineEx("final", "fin", () => finalizeLetter());
-V.defineEx("sent", "sent", () => setStatus("sent"));
-V.defineEx("offen", "off", () => setStatus("open"));
+V.defineEx("sent", "sent", () => fail(setStatus("sent")));
+V.defineEx("offen", "off", () => fail(setStatus("open")));
 V.defineEx("next", "n", () => step(1));
 V.defineEx("Next", "N", () => step(-1));
 V.defineEx("fb", "fb", focusFb);
 V.defineEx("letter", "let", focusEd);
 V.defineEx("brief", "br", focusEd);
 V.defineEx("edit", "e", (cm, p) => {
-  if ((p.argString || "").trim() === "!" || !(dirtyEd || dirtyFb)) open(cur.path, true).then(() => msg(t("reloaded")));
+  if ((p.argString || "").trim() === "!" || !(dirtyEd || dirtyFb)) fail(reloadLetter(cur.path));
   else msg(t("unsaved"), true);
 });
 V.defineEx("only", "on", () => toggleMax(activePanel));
@@ -496,7 +529,7 @@ function jobUi() {
 async function applyFeedback() {
   if (!cur || running.has(cur.path)) return;
   if (!fb.getValue().trim()) { msg(t("no_feedback"), true); return; }
-  if (dirtyEd || dirtyFb) await save();
+  while (dirtyEd || dirtyFb) await save();  // the result replaces the text, so nothing may stay unsaved
   startApply(cur.path);
 }
 async function startApply(path) {
@@ -546,7 +579,7 @@ async function poll(path) {
 async function finalizeLetter(it = cur) {
   if (!it || finalizing.has(it.path) || running.has(it.path)) return;
   if (!S.tools?.soffice && !await findLibre()) { openLibre(it); return; }
-  if (cur?.path === it.path && (dirtyEd || dirtyFb)) await save();
+  while (cur?.path === it.path && (dirtyEd || dirtyFb)) await save();
   try { await postJson("/api/finalize", {path: it.path}); } catch (e) { msg(t("error") + e.message, true); return; }
   finalizing.add(it.path); jobUi(); renderList();
   msg(it.company + t("fin_started"));
@@ -571,7 +604,6 @@ $("#bLoCheck").onclick = async () => {
   $("#libre").classList.remove("on"); msg(t("lo_ok"));
   if (libreFor) finalizeLetter(libreFor);
 };
-$("#libre").onclick = e => { if (e.target === $("#libre") || e.target.closest(".close")) $("#libre").classList.remove("on"); };
 async function pollFin(path) {
   const j = await waitJob("finalize", path);
   finalizing.delete(path);
@@ -615,13 +647,14 @@ function showDiff() {
 async function undoJob() {
   const j = cur && lastJob[cur.path];
   if (!j) return;
+  const path = cur.path;
   loading = true; ed.setValue(j.before); loading = false;
   try {
     // undo: the server notes it in the feedback log so the next round and the learnings know about it
     const r = await post({path: cur.path, content: j.before, mtime, undo: true, ...(dirtyFb ? {feedback: fb.getValue()} : {})});
     mtime = r.mtime; dirtyEd = dirtyFb = false; bar();
     msg(t("undone")); delete lastJob[cur.path]; jobUi(); rules(); if (preview) renderPreview();
-  } catch (e) { dirtyEd = true; bar(); msg(e.status === 409 ? t("conflict") : t("error") + e.message, true); }
+  } catch (e) { dirtyEd = true; bar(); e.status === 409 ? conflictToast(() => reloadLetter(path)) : msg(t("error") + e.message, true); }
   $("#diff").classList.remove("on");
 }
 $("#bApply").onclick = applyFeedback;
@@ -630,8 +663,7 @@ V.defineEx("apply", "app", applyFeedback);
 V.defineEx("umsetzen", "ums", applyFeedback);
 $("#bDiff").onclick = () => showDiff();
 $("#bUndo").onclick = undoJob;
-$("#bDiffClose").onclick = $("#bDiffClose2").onclick = () => $("#diff").classList.remove("on");
-$("#diff").onclick = e => { if (e.target === $("#diff")) $("#diff").classList.remove("on"); };
+$("#bDiffClose2").onclick = () => $("#diff").classList.remove("on");
 
 // ---------- Layout: zones, dividers, moving, maximizing and hiding panels ----------
 const panelEl = id => $(`.panel[data-panel="${id}"]`);
@@ -789,7 +821,7 @@ for (const panel of $$(".panel")) {
 function applySettings() {
   const root = document.documentElement;
   if (S.theme === "system") delete root.dataset.theme; else root.dataset.theme = S.theme;
-  if (S.accent) root.style.setProperty("--accent", S.accent); else root.style.removeProperty("--accent");
+  setAccent(S.accent);
   // a chosen font comes first, the theme's fonts stay as fallback (also for characters the font lacks)
   const fonts = {"--sans": S.font_ui, "--mono": S.font_mono};
   for (const v of Object.keys(fonts)) root.style.removeProperty(v);
@@ -823,7 +855,6 @@ async function setSetting(patch) {
     return true;
   } catch (e) { $("#smsg").textContent = t("error") + e.message; return false; }
 }
-let settingsLoaded = false;
 function openSettings() { setView("settings"); }
 function closeSettings() { setView(prevMain); }
 $("#bSBack").onclick = closeSettings;
@@ -887,10 +918,17 @@ async function installUpdate() {
   }
   msg(t("error") + "restart", true);
 }
+// unsaved work outside the letter; leaving: the user agreed to lose it, or the page is gone
+const unsaved = () => prDirty || formDirty() || dossierDirty() || configDirty();
+let leaving = false;
+async function mayLeave() {  // saves the letter, asks about the rest
+  if (dirtyEd || dirtyFb) await save().catch(() => {});
+  return !dirtyEd && !dirtyFb && (!unsaved() || confirm(t("unsaved_elsewhere")));  // still dirty: saving failed and said why
+}
 $("#bQuit").onclick = async () => {
-  if (dirtyEd || dirtyFb) await save();
-  if (dirtyEd || dirtyFb) return;  // saving failed and said why
+  if (!await mayLeave()) return;
   try { await postJson("/api/quit", {}); } catch (e) { msg(t("error") + e.message, true); return; }
+  leaving = true; clearTimeout(nudgeTimer);  // the elements the timers use are gone now
   document.body.innerHTML = `<p class="quitted">${esc(t("quit_done"))}</p>`;
 };
 $("#bRestart").onclick = async () => {
@@ -1005,15 +1043,10 @@ $("#bLayoutReset").onclick = () => { resetLayout(); $("#smsg").textContent = t("
 let browseAt = "";
 async function applyRoot(path) {
   $("#rootErr").textContent = "";
+  if (!await mayLeave()) return;
   const ok = await setSetting({root: path});
   if (!ok) { $("#rootErr").textContent = $("#smsg").textContent; $("#smsg").textContent = ""; return; }
-  cur = null; mtime = null; items = []; sel = 0; Object.keys(lastJob).forEach(k => delete lastJob[k]);
-  loading = true; ed.setValue(""); fb.setValue(""); loading = false; dirtyEd = dirtyFb = false;
-  settingsLoaded = false;
-  await refresh().catch(() => {});
-  if (items.length) open(ordered()[0]?.path).catch(() => {});
-  msg(t("s_folder_ok") + ": " + S.root);
-  $("#rootErr").textContent = ""; $("#smsg").textContent = t("s_folder_ok");
+  leaving = true; location.reload();  // letters, profile, search settings: nothing of the old folder may stay in the page
 }
 async function browse(path) {
   try {
@@ -1097,17 +1130,16 @@ $("#bSearch").onclick = () => search.classList.contains("on") && !search.value ?
 $("#bPrev").onclick = () => togglePanel("preview");
 $("#bRaw").onclick = () => setLive(!live);
 $("#bFinal").onclick = () => finalizeLetter();
-$("#bMarkFinal").onclick = () => setStatus("final");
+$("#bMarkFinal").onclick = () => fail(setStatus("final"));
 $("#bRefin").onclick = () => finalizeLetter();
 $("#bWarn").onclick = () => cur && showHints(cur.path, cur.hints || []);
-$("#bSent").onclick = () => setStatus("sent");
-$("#bBack").onclick = () => setStatus(cur.status === "sent" ? "final" : "open");
-$("#help").onclick = e => { if (e.target === $("#help") || e.target.closest(".close")) $("#help").classList.remove("on"); };
-$("#list").addEventListener("focus", () => { setActive("list"); mode = t("mode_list"); bar(); });
+$("#bSent").onclick = () => fail(setStatus("sent"));
+$("#bBack").onclick = () => fail(setStatus(cur.status === "sent" ? "final" : "open"));
+for (const id of ["#list", "#board"]) $(id).addEventListener("focus", () => { setActive("list"); mode = t("mode_list"); bar(); });
 $("#pv").addEventListener("focus", () => setActive("preview"));
 
 // keys: keys.js (rebindable actions, leader, which-key)
-window.addEventListener("beforeunload", e => { if (dirtyEd || dirtyFb || prDirty || formDirty()) e.preventDefault(); });
+window.addEventListener("beforeunload", e => { if (!leaving && (dirtyEd || dirtyFb || unsaved())) e.preventDefault(); });
 
 
 // ---------- Views (rail) ----------
@@ -1150,8 +1182,40 @@ document.addEventListener("click", e => { if (!e.target.closest("#more")) $("#mo
 $("#more .menulist").onclick = () => $("#more").classList.remove("open");
 $("#bDiffM").onclick = () => showDiff();
 $("#bApplyM").onclick = applyFeedback;
-$("#bReload").onclick = () => refresh().then(() => msg(t("list_reloaded")));
+$("#bReload").onclick = () => fail(refresh().then(() => msg(t("list_reloaded"))));
 $("#bJStartTop").onclick = () => { setPane("run"); $("#bJStart").click(); };
+
+// ---------- Overlays: focus, Esc and closing for every .overlay; to open or close one, set the class "on" ----------
+// Not <dialog>.showModal(): it would put the toasts below the dialog and out of reach.
+const topOverlay = () => $$(".overlay.on").pop();
+let beforeOverlay = null;  // where the focus goes back to
+document.addEventListener("focusin", e => {
+  const o = topOverlay();
+  if (o && !e.target.closest(".overlay.on, #toasts")) o.querySelector(".sheet").focus();
+  else if (!o && !e.target.closest(".overlay, #toasts")) beforeOverlay = e.target;
+});
+const overlayWatch = new MutationObserver(muts => {
+  if (!muts.some(m => /(^|\s)on(\s|$)/.test(m.oldValue) !== m.target.classList.contains("on"))) return;
+  const o = topOverlay(), at = document.activeElement;
+  if (o) { if (!o.contains(at)) o.querySelector(".sheet").focus(); return; }
+  if (at !== document.body && !at.closest(".overlay")) return;  // whoever closed it has set the focus
+  if (beforeOverlay?.getClientRects().length) beforeOverlay.focus(); else if (view === "letters") focusList();
+});
+for (const o of $$(".overlay")) overlayWatch.observe(o, {attributes: true, attributeFilter: ["class"], attributeOldValue: true});
+document.addEventListener("keydown", e => {
+  const o = topOverlay();
+  if (!o || e.isComposing) return;
+  if (e.key === "Escape" && o.id !== "setup") { e.preventDefault(); e.stopImmediatePropagation(); o.classList.remove("on"); }  // only the overlay, not the view behind it
+  else if (e.key === "Tab" && !e.ctrlKey && !e.altKey && !e.metaKey) {
+    const all = [o, $("#toasts")].flatMap(x => [...x.querySelectorAll('a[href], button, input, select, textarea, summary, [tabindex="0"]')]).filter(x => !x.disabled && x.getClientRects().length);
+    const i = all.indexOf(document.activeElement);
+    e.preventDefault(); all[e.shiftKey ? (i < 1 ? all.length : i) - 1 : (i + 1) % all.length]?.focus();
+  }
+}, true);
+document.addEventListener("click", e => {
+  const o = e.target.closest(".overlay");
+  if (o && o.id !== "setup" && (e.target === o || e.target.closest(".close"))) o.classList.remove("on");
+});
 
 // ---------- Command palette ----------
 let palSel = 0, palItems = [];
@@ -1166,6 +1230,7 @@ function paletteItems() {
   const act = (label, key, run, alias) => ({g: t("pal_actions"), label, key, run, alias});
   const OLD = {pipeline: "Pipeline", knowledge: "Knowledge Wissen Learnings"};  // names before 0.9 still find it
   return [
+    ...$$(".toast-act").map(b => act(b.textContent, "", () => b.click())),  // the button of a toast, for the keyboard
     ...Object.entries(VIEWS).map(([v, k], i) => ({g: t("pal_views"), label: t(k), key: VIEW_KEYS[v], alias: OLD[v], run: () => setView(v)})),
     ...(typeof pitems !== "undefined" ? pitems : []).map(i => ({g: t("tab_pipe"), label: `${i.company} · ${i.title ? i.title + " · " : ""}${t("ph_" + i.phase)}`, key: "", run: () => { setView("pipeline"); openDossier(i.path); }})),
     ...items.map(i => ({g: t("pal_letters"), label: `${i.company} · ${i.title || i.file}`, key: t("st_" + i.status), run: () => { setView("letters"); filter = ""; search.value = ""; sel = Math.max(0, ordered().indexOf(i)); renderList(); open(i.path).catch(() => {}); }})),
@@ -1225,7 +1290,7 @@ function openPalette() {
   $("#palette").classList.add("on"); $("#palIn").value = ""; renderPalette(); $("#palIn").focus();
   api("/api/search/jobs").then(j => { palJobs = j; if ($("#palette").classList.contains("on")) renderPalette(); }).catch(() => {});
 }
-function closePalette() { $("#palette").classList.remove("on"); if (view === "letters" && !ed.hasFocus() && !fb.hasFocus()) focusList(); }
+function closePalette() { $("#palette").classList.remove("on"); }
 function renderPalette() {
   const q = $("#palIn").value.trim().replace(/^:/, "").toLowerCase();
   palItems = paletteItems().map(it => [fuzzy(q, it.label) || (q && it.alias?.toLowerCase().includes(q) ? 50 : 0), it]).filter(x => x[0] > 0).sort((a, b) => b[0] - a[0]).slice(0, 14).map(x => x[1]);
@@ -1241,19 +1306,17 @@ function renderPalette() {
   });
   el.querySelector(".sel")?.scrollIntoView({block: "nearest"});
 }
-function runPalette(i) { const it = palItems[i]; closePalette(); if (it) it.run(); }
+function runPalette(i) { const it = palItems[i]; closePalette(); if (it) fail(it.run()); }
 $("#palIn").oninput = () => { palSel = 0; renderPalette(); };
 $("#palIn").onkeydown = e => {
   if (e.key === "ArrowDown") { e.preventDefault(); palSel = Math.min(palItems.length - 1, palSel + 1); renderPalette(); }
   else if (e.key === "ArrowUp") { e.preventDefault(); palSel = Math.max(0, palSel - 1); renderPalette(); }
   else if (e.key === "Enter") { e.preventDefault(); runPalette(palSel); }
-  else if (e.key === "Escape") { e.preventDefault(); closePalette(); }
 };
-$("#palette").onclick = e => { if (e.target === $("#palette")) closePalette(); };
 $("#bPalette").onclick = openPalette;
 
 // ---------- Job search: runs and cards ----------
-let jruns = [], jrun = null, jdata = null, jcfg = null, jsrc = [], jpoll = null, jlogNext = 0;
+let jruns = [], jrun = null, jdata = null, jcfg = null, jsaved = "", jsrc = [], jpoll = null, jpollSeq = 0, jactive = false, jlogNext = 0;
 const jdrafts = {};
 // Same rule as normalize in job_history.py, tests/links.json checks both.
 const LINK = /^(?:[a-z][a-z0-9+.-]*:)?\/\/([^\/?#]*)([^?#]*)\??([^#]*)/i;
@@ -1273,15 +1336,22 @@ async function loadRuns(select) {
   if (jruns.length && (select || !jrun)) await openRun(select && jruns.some(r => r.name === select) ? select : jruns[0].name);
   else if (!jruns.length) { jdata = null; $("#jcards").innerHTML = `<div class="empty"><p>${t("j_none")}</p><button class="primary">${t("j_none_action")}</button></div>`; $("#jcards .empty button").onclick = () => setPane("run"); $("#jCount").textContent = ""; $("#jhead").hidden = $("#jmore").hidden = true; }
 }
+// a div that works like a button, also for the keyboard
+function clickable(d, fn) {
+  d.tabIndex = 0; d.role = "button"; d.onclick = fn;
+  d.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); fn(); } };
+}
 function renderRuns() {
-  const el = $("#jrunlist"); el.innerHTML = "";
+  const el = $("#jrunlist"), had = el.contains(document.activeElement); el.innerHTML = "";
   for (const r of jruns) {
     const d = document.createElement("div");
     d.className = r.name === jrun ? "sel" : "";
     d.innerHTML = `<b>${esc(r.date)}</b><small>${esc(r.rel.split("/").pop())}</small>`;
-    d.onclick = () => openRun(r.name).catch(e => msg(t("error") + e.message, true));
+    if (r.name === jrun) d.ariaCurrent = "true";
+    clickable(d, () => fail(openRun(r.name)));
     el.append(d);
   }
+  if (had) el.querySelector(".sel")?.focus();
 }
 async function openRun(name) {
   jdata = await api("/api/search/run?name=" + encodeURIComponent(name));
@@ -1308,7 +1378,7 @@ function renderCards() {
     const gone = s.check?.status === "gone";
     c.className = "card" + (isHidden ? " hidden" : "") + (gone ? " gone" : "");
     const dr = jdrafts[s.link];
-    c.innerHTML = `<div class="top"><span class="note ${s.note}">${s.note}</span>${s.score ? `<span class="score" title="${t("j_score")}">${s.score}<small>/10</small></span>` : ""}<div><div class="firm">${esc(s.company || "?")}</div><div class="ttl">${esc(s.title)}</div><div class="place">${esc(s.place)}</div></div>` +
+    c.innerHTML = `<div class="top"><span class="note ${esc(s.note)}">${esc(s.note)}</span>${s.score ? `<span class="score" title="${t("j_score")}">${esc(s.score)}<small>/10</small></span>` : ""}<div><div class="firm">${esc(s.company || "?")}</div><div class="ttl">${esc(s.title)}</div><div class="place">${esc(s.place)}</div></div>` +
       (gone ? `<span class="tag gone" title="${esc(`${s.check.reason} (${s.check.checked})`)}">${t("j_gone")}</span>` : "") +
       (s.applied ? `<span class="tag applied">${t("j_applied")}</span>` : s.new ? `<span class="tag new">${t("j_new")}</span>` : "") + `</div>` +
       (s.workload ? `<p><b>${t("j_workload")}</b>${esc(s.workload)}</p>` : "") +
@@ -1341,7 +1411,9 @@ $("#jCheck").onclick = async () => {
   } catch (e) { msg(t("error") + e.message, true); }
   b.disabled = false;
 };
-$("#jText").oninput = renderCards; $("#jSort").onchange = renderCards; $("#jOnlyNew").onchange = renderCards; $("#jShowHidden").onchange = renderCards;
+let jtextTimer = null;
+$("#jText").oninput = () => { clearTimeout(jtextTimer); jtextTimer = setTimeout(renderCards, 150); };  // hundreds of cards: not on every key
+$("#jSort").onchange = renderCards; $("#jOnlyNew").onchange = renderCards; $("#jShowHidden").onchange = renderCards;
 $("#jText").onkeydown = e => { if (e.key === "Escape") { e.preventDefault(); e.target.blur(); } };
 for (const b of $$(".jbar .notes button")) b.onclick = () => { jnotes.has(b.dataset.note) ? jnotes.delete(b.dataset.note) : jnotes.add(b.dataset.note); b.classList.toggle("on"); renderCards(); };
 async function startDraft(s, plain) {  // plain: no AI, the posting plus a letter frame, then the letter opens for writing
@@ -1360,14 +1432,16 @@ async function startDraft(s, plain) {  // plain: no AI, the posting plus a lette
 function setPane(p) {
   for (const [id, b] of [["jresults", "bJResults"], ["jconfig", "bJConfig"], ["jrun", "bJRun"]]) { $("#" + id).hidden = id !== "j" + p; $("#" + b).classList.toggle("on", id === "j" + p); }
   if (p === "config" && !jcfg) loadConfig().catch(e => msg(t("error") + e.message, true));
-  if (p === "run") pollRun(true);
+  if (p === "run") pollRun();
   globalThis.nudgeSoon?.();
 }
 $("#bJResults").onclick = () => setPane("results"); $("#bJConfig").onclick = () => setPane("config"); $("#bJRun").onclick = () => setPane("run");
 
 // ---------- Job search: settings ----------
 const lines = v => v.split("\n").map(x => x.trim()).filter(Boolean);
-async function loadConfig() { [jcfg, jsrc] = await Promise.all([api("/api/search/config"), api("/api/search/sources")]); renderConfig(); loadRefs(); }
+async function loadConfig() { let c; [c, jsrc] = await Promise.all([api("/api/search/config"), api("/api/search/sources")]); setConfig(c); loadRefs(); }
+function setConfig(c) { jcfg = c; renderConfig(); jsaved = JSON.stringify(collectConfig()); }  // as saved on the server
+const configDirty = () => !!jsaved && JSON.stringify(collectConfig()) !== jsaved;
 // Tag fields (div.tags with one input): Enter or Tab adds what was typed, a pasted list becomes several tags,
 // Backspace in the empty input takes the last tag back for editing, × removes one.
 function tagVals(box) { return [...box.querySelectorAll(".tag > span")].map(x => x.textContent); }
@@ -1472,7 +1546,7 @@ function renderSources() {
         const again = async () => { collectConfig(); jsrc = await api("/api/search/sources"); renderSources(); };  // keeps unsaved edits
         if (s.connected) { await postJson("/api/jobsexpress/disconnect", {}); return again(); }
         // same tab, no popup (and the global open() of the letters shadows window.open); the server sends the browser back afterwards
-        try { collectConfig(); jcfg = await postJson("/api/search/config", jcfg); location.href = (await postJson("/api/jobsexpress/connect", {})).url; }
+        try { setConfig(await postJson("/api/search/config", collectConfig())); location.href = (await postJson("/api/jobsexpress/connect", {})).url; }
         catch (e) { msg(t("error") + e.message, true); }
       };
       d.querySelector(".res").before(box);
@@ -1499,7 +1573,7 @@ function addSource(s) { jcfg.custom_sources = [...(jcfg.custom_sources || []), s
 $("#bJAddSource").onclick = () => { collectConfig(); addSource({name: "", url: "", on: true, match: "title"}); };
 $("#bJAddField").onclick = () => { collectConfig(); jcfg.fields.push({name: "", terms: [], on: true}); renderConfig(); };
 $("#bJSave").onclick = async () => {
-  try { jcfg = await postJson("/api/search/config", collectConfig()); renderConfig(); $("#jcfgmsg").textContent = t("j_saved") + " " + new Date().toLocaleTimeString(locale()); }
+  try { setConfig(await postJson("/api/search/config", collectConfig())); $("#jcfgmsg").textContent = t("j_saved") + " " + new Date().toLocaleTimeString(locale()); }
   catch (e) { $("#jcfgmsg").textContent = t("error") + e.message; }
 };
 async function loadRefs() {
@@ -1509,9 +1583,11 @@ async function loadRefs() {
 }
 
 // ---------- Job search: run ----------
-async function pollRun(once) {
+async function pollRun() {
+  const n = ++jpollSeq; clearTimeout(jpoll);  // one loop only
   const st = await api("/api/search/status?since=" + jlogNext).catch(() => null);
-  if (!st) return;
+  if (n !== jpollSeq) return;
+  if (!st) { if (jactive) jpoll = setTimeout(pollRun, 1500); return; }  // a network hiccup is not the end of the run
   if (st.next < jlogNext) { jlogNext = 0; $("#jlog").textContent = ""; }
   if (st.log.length) { $("#jlog").textContent += st.log.join("\n") + "\n"; $("#jlog").scrollTop = $("#jlog").scrollHeight; }
   jlogNext = st.next;
@@ -1519,12 +1595,12 @@ async function pollRun(once) {
   const running = st.state === "running";
   $("#bJStart").disabled = running; $("#bJStop").hidden = !running;
   $("#jstate").textContent = running ? t("j_running") : st.state === "done" ? t("j_done") + (st.file ? ": " + st.file : "") : st.state === "stopped" ? t("j_stopped") : st.state === "error" ? t("j_error") + ": " + (st.error || "") : "";
-  if (running) jpoll = setTimeout(() => pollRun(), 1500);
-  else if (jpoll && !once) { jpoll = null; const f = st.file ? st.file.split("/").pop().replace(/\.md$/, "") : null; loadRuns(f).then(() => { if (f) setPane("run"); }).catch(() => {}); }
+  if (running) { jactive = true; jpoll = setTimeout(pollRun, 1500); }
+  else if (jactive) { jactive = false; const f = st.file ? st.file.split("/").pop().replace(/\.md$/, "") : null; loadRuns(f).then(() => { if (f) setPane("run"); }).catch(() => {}); }
 }
 $("#bJStart").onclick = async () => {
   try { await postJson("/api/search/start", {mode: segVal($("#jMode")) || "builtin"}); } catch (e) { $("#jstate").textContent = t("error") + e.message; return; }
-  jlogNext = 0; $("#jlog").textContent = ""; jpoll = jpoll || 1; pollRun();
+  jlogNext = 0; $("#jlog").textContent = ""; jactive = true; pollRun();
 };
 $("#bJStop").onclick = () => postJson("/api/search/stop", {}).catch(() => {});
 
@@ -1760,8 +1836,8 @@ $("#bArchive").onclick = e => { e.stopPropagation(); setShowArchive(!showArchive
 function toggleArchiveLetter(it = cur) {
   if (!it) return;
   const to = it.status === "archived" ? "open" : "archived";
-  if (to === "archived" && !showArchive && cur?.path === it.path) { const o = ordered(), i = o.indexOf(it); setStatus(to).then(() => go(Math.min(i, ordered().length - 1))); return; }
-  (cur?.path === it.path ? setStatus(to) : setStatusFor(it, to)).catch(e => msg(t("error") + e.message, true));
+  if (to === "archived" && !showArchive && cur?.path === it.path) { const o = ordered(), i = o.indexOf(it); fail(setStatus(to).then(() => go(Math.min(i, ordered().length - 1)))); return; }
+  fail(setStatusFor(it, to));
 }
 $("#bArchiveM").onclick = () => toggleArchiveLetter();
 async function togglePin(it = cur) {
@@ -1771,15 +1847,10 @@ async function togglePin(it = cur) {
   msg(`${it.company}: ${t(it.pinned ? "unpinned" : "pinned")}`);
   await refresh();
 }
-$("#bPinM").onclick = () => togglePin().catch(e => msg(t("error") + e.message, true));
+$("#bPinM").onclick = () => fail(togglePin());
 $("#bCheckM").onclick = () => checkPosting(cur?.path);
 
 // ---------- New application from a link or a pasted posting ----------
-const overlayClose = id => { $(id).classList.remove("on"); if (view === "letters") focusList(); };
-for (const id of ["#newapp", "#versions", "#followup"]) {
-  $(id).onclick = e => { if (e.target === $(id) || e.target.closest(".close")) overlayClose(id); };
-  $(id).addEventListener("keydown", e => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); overlayClose(id); } });
-}
 function openNewApp() {
   if (view !== "letters") setView("letters");
   $("#newForm").reset(); $("#newErr").textContent = "";
@@ -1884,6 +1955,7 @@ function applyPendingScroll() {
   });
 }
 function saveSession() {
+  if (leaving && !$("#main")) return;  // the board was quit
   savePos();
   const z = {view, cur: cur?.path || "", active: activePanel, filter: search.value,
     jrun, jpane: $("#jseg button.on")?.id || "", jtext: $("#jText").value, jgrades: [...jnotes], jnew: $("#jOnlyNew").checked,

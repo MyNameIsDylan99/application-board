@@ -48,7 +48,6 @@ Object.assign(I18N.en, {
 
 const KEY_CONTEXTS = ["global", "list", "editor", "jobs", "pipeline", "settings", "diff"];
 const letters = () => view === "letters";
-const fail = p => Promise.resolve(p).catch(e => msg(t("error") + e.message, true));
 const MAIN_VIEWS = ["letters", "pipeline", "jobs", "profile", "knowledge"];
 const cycleView = d => setView(MAIN_VIEWS[(MAIN_VIEWS.indexOf(view) + d + MAIN_VIEWS.length) % MAIN_VIEWS.length]);
 const toggleHelp = () => { renderHelp(); $("#help").classList.toggle("on"); };
@@ -57,7 +56,11 @@ const toggleOpt = (opt) => { const v = !ed.getOption(opt); for (const cm of [ed,
 const ACTIONS = [
   ["palette", "global", "ka_palette", ["<C-k>", "<C-p>", ":", "<leader><leader>"], () => openPalette()],
   ["save", "global", "ka_save", ["<C-s>", "<D-s>"], ({e}) => {
-    if (e.target.classList?.contains("memedit")) e.target.closest(".mem").querySelector(".save")?.click(); else save().catch(() => {});
+    const el = e.target;
+    if (el.classList?.contains("memedit")) el.closest(".mem").querySelector(".save")?.click();
+    else if (el.closest?.("#prEditor")) saveFile();
+    else if (el.matches?.("#dossier .asec[data-key] textarea")) el.closest(".asec").querySelector(".edit").click();
+    else save().catch(() => {});
   }],
   ["help", "global", "ka_help", ["?", "<leader>sk"], toggleHelp],
   ["help.close", "global", "ka_close", ["<Esc>"], () => $("#help").classList.remove("on"), {when: () => $("#help").classList.contains("on"), always: true}],
@@ -197,6 +200,7 @@ const usableKeys = a => keysOf(a).filter(k => { const s = parseSeq(k); return !s
 // which bindings may fire for this event
 function eligible(e) {
   if ($("#palette").classList.contains("on")) return {list: []};
+  if (!buf.length && ["<CR>", "<Space>"].includes(eventTok(e)) && e.target.closest?.("button, a, summary, [role=button]")) return {list: []};  // these keys press it
   const inField = e.target.matches?.("input, textarea, select") || e.target.isContentEditable && !e.target.closest(".CodeMirror");
   const cmEl = e.target.closest?.(".CodeMirror"), cm = cmEl?.CodeMirror;
   const overlay = [...$$(".overlay.on")].some(o => o.id !== "help" && o.id !== "diff");
@@ -227,7 +231,7 @@ const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
 const starts = (a, p) => a.length > p.length && p.every((x, i) => x === a[i]);
 function fire(b, e, cm) {
   if (!b.a.pass) { e.preventDefault(); e.stopPropagation(); }
-  try { b.a.run({e, cm}); } catch (err) { msg(t("error") + err.message, true); }
+  try { fail(b.a.run({e, cm})); } catch (err) { msg(t("error") + err.message, true); }
 }
 function replay(cm, toks) { if (cm) for (const k of toks) V.handleKey(cm, k, "user"); }
 function onKey(e) {

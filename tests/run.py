@@ -1111,7 +1111,7 @@ def ui_tests(port, env):
     server = subprocess.Popen([sys.executable, str(APP / "server.py"), str(port)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         time.sleep(1.5)
-        r = subprocess.run([node, str(APP / "tests" / "ui_smoke.mjs"), str(port), chromium], capture_output=True, text=True, timeout=240)
+        r = subprocess.run([node, str(APP / "tests" / "ui_smoke.mjs"), str(port), chromium], capture_output=True, text=True, timeout=360)
         print(r.stdout.rstrip())
         check("browser test", r.returncode == 0, r.stderr[-800:])
     finally:

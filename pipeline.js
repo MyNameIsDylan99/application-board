@@ -3,7 +3,6 @@
 // Phase ids and event types ("sent", "mail_in", "appointment", ...) are English ids in the API; the server writes them in the format of the data folder.
 const PHASES = ["sent", "no_reply", "replied", "interview", "offer", "rejected"];  // order = progress, as in pipeline.py
 const TYPES = ["mail_in", "mail_out", "appointment", "deadline", "note", "status"];
-const DATE_TYPES = ["appointment", "deadline"];
 const STALE_DAYS = 14;  // this long without activity, then a hint to follow up
 let pitems = [], dossier = null, pview = "next", nextLetters = [], latestRun = null, mailRetry = 0;
 const prepRunning = new Set();
@@ -71,7 +70,7 @@ function renderPipe() {
 
 function pChips(it) {
   const stale = daysSince(it.last);
-  return (it.score ? `<i class="score ${it.note || ""}">${it.score}/10</i>` : "") +
+  return (it.score ? `<i class="score ${esc(it.note || "")}">${it.score}/10</i>` : "") +
     (it.mails?.length ? `<i class="run" title="${t("mm_chip")}">✉ ${it.mails.length}${mailPhase(it) ? " · " + t("ph_" + mailPhase(it)) + "?" : ""}</i>` : "") +
     (it.next ? `<i class="run" title="${esc(it.next.title)}">${t(typeKey(it.next.type))} ${shortDate(it.next.date)}${it.next.time ? " " + it.next.time : ""}</i>` : "") +
     (stale >= STALE_DAYS && ["sent", "replied"].includes(it.phase) ? `<i class="fb" title="${t("p_stale_hint")}">${stale} ${t("p_stale")}</i>` : it.last ? `<small class="ago">${esc(relDay(it.last))}</small>` : "");
@@ -92,9 +91,7 @@ function renderPBoard() {
       const d = document.createElement("div");
       d.className = "bcard" + (dossier?.path === it.path ? " sel" : "");
       d.innerHTML = `<b>${esc(it.company)}</b><small>${esc(it.title || "")}</small><div class="chips">${pChips(it)}</div>`;
-      d.tabIndex = 0; d.role = "button";
-      d.onclick = () => openDossier(it.path);
-      d.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); d.click(); } };
+      clickable(d, () => openDossier(it.path));
       d.draggable = true;
       d.ondragstart = e => { e.dataTransfer.setData("text/plain", it.path); d.classList.add("dragging"); };
       d.ondragend = () => d.classList.remove("dragging");
@@ -200,6 +197,9 @@ async function setPhase(path, phase) {
 }
 
 // ---------- Dossier ----------
+// Open text areas: path -> {notes: {text, base}, preparation: ...}. They outlive every redraw, reload and closing of the dossier.
+const drafts = {};
+const dossierDirty = () => Object.values(drafts).some(e => Object.values(e).some(x => x.text !== x.base));
 async function openDossier(path) {
   const item = pitems.find(i => i.path === path);
   if (!item) return;
@@ -207,7 +207,9 @@ async function openDossier(path) {
   if (!d) return;
   const same = dossier?.path === path;
   const tb = same ? dossier.tb : {q: "", state: "loading", hits: [], total: 0};
-  dossier = {path, item, d, edit: {}, tb};
+  const edit = drafts[path] ||= {};
+  for (const k of Object.keys(edit)) if (edit[k].text === edit[k].base) { if (same) edit[k] = {text: d[k] || "", base: d[k] || ""}; else delete edit[k]; }
+  dossier = {path, item, d, edit, tb};
   $("#pipe").classList.add("dossier-open"); $("#dossier").hidden = false;
   renderDossier(); renderPipe();
   if (!same) tbSearch();
@@ -217,18 +219,25 @@ function closeDossier() {
   if (view === "pipeline") renderPipe();
 }
 
-async function saveDossier(quiet) {
+async function saveDossier(quiet, patch = {}) {
+  const a = dossier;  // it can be closed or another one can be open when the answer comes
   try {
-    const r = await postJson("/api/log", {path: dossier.path, mtime: dossier.d.mtime, events: dossier.d.events, preparation: dossier.d.preparation, notes: dossier.d.notes});
-    dossier.d.mtime = r.mtime;
+    const r = await postJson("/api/log", {path: a.path, mtime: a.d.mtime, events: a.d.events, preparation: a.d.preparation, notes: a.d.notes, ...patch});
+    Object.assign(a.d, patch, {mtime: r.mtime});
     if (!quiet) msg(t("saved"));
     loadPipe().catch(() => {});
     return true;
   } catch (e) {
-    msg(e.status === 409 ? t("p_conflict") : t("error") + e.message, true);
-    if (e.status === 409) await openDossier(dossier.path);
+    msg(e.status === 409 ? t("p_conflict") + (Object.keys(a.edit).length ? t("p_conflict_draft") : "") : t("error") + e.message, true);
+    if (e.status === 409 && dossier?.path === a.path) await openDossier(a.path);
     return false;
   }
+}
+async function saveDraft(key) {
+  const {edit} = dossier, {text} = edit[key];
+  if (!await saveDossier(true, {[key]: text})) return false;
+  if (edit[key]?.text === text) delete edit[key]; else if (edit[key]) edit[key].base = text;  // typed on during the save
+  return true;
 }
 
 // a mail is in the log when an event has its date, time and subject (like pipeline.new_mails on the server);
@@ -245,7 +254,13 @@ function phaseSteps(phase) {
 }
 
 function renderDossier() {
+  if (!dossier) return;
   dossier.lang = S.lang;
+  // what is typed in the entry form and the place of the cursor survive the redraw of the same dossier
+  const A = $("#dossier"), old = A.dataset.path === dossier.path && $("#aForm"), typed = old && Object.fromEntries(new FormData(old));
+  const at = old && A.contains(document.activeElement) && document.activeElement.matches("textarea, input:not([type=radio])") ? document.activeElement : null;
+  const atSel = at && (at.id ? "#" + at.id : at.form ? `#aForm [name=${at.name}]` : `.asec[data-key=${at.closest(".asec").dataset.key}] textarea`), pos = at && [at.selectionStart, at.selectionEnd, at.scrollTop];
+  A.dataset.path = dossier.path;
   const {item: it, d} = dossier, f = it.files || {};
   const mails = (it.mails || []).filter(r => !inLog(d, r));  // the list can be older than the log (delete, then undo)
   const link = /^https?:\/\//.test(it.link || "") ? it.link : "";
@@ -259,9 +274,9 @@ function renderDossier() {
     return `<li class="t-${e.type}${e.date > todayIso() ? " ahead-of" : ""}"><span class="evic">${icon(TYPE_ICON[e.type] || "note")}</span>${body}</li>`;
   }).join("");
   const sec = (key, label, extra = "") => `<section class="asec${fold(key)}" data-key="${key}" data-fold="${key}"><div class="asech"><h3>${label}</h3>${extra}<button class="edit${dossier.edit[key] ? " primary" : ""}">${dossier.edit[key] ? t("p_done") : t("pa_edit")}</button></div>` +
-    (dossier.edit[key] ? `<textarea rows="14">${esc(d[key])}</textarea>` : `<div class="md">${d[key] ? md(d[key]) : `<p class="muted">${t("p_empty_" + key)}</p>`}</div>`) + `</section>`;
+    (dossier.edit[key] ? `<textarea rows="14" aria-label="${label}">${esc(dossier.edit[key].text)}</textarea>` : `<div class="md">${d[key] ? md(d[key]) : `<p class="muted">${t("p_empty_" + key)}</p>`}</div>`) + `</section>`;
   $("#dossier").innerHTML =
-    `<div class="ahead"><div><h2>${esc(it.company)}</h2><small>${esc(it.title || "")}</small></div>${it.score ? `<i class="score ${it.note || ""}">${it.score}/10</i>` : ""}<button class="x" title="${t("toast_close")}">${icon("close")}</button></div>` +
+    `<div class="ahead"><div><h2>${esc(it.company)}</h2><small>${esc(it.title || "")}</small></div>${it.score ? `<i class="score ${esc(it.note || "")}">${it.score}/10</i>` : ""}<button class="x" title="${t("toast_close")}">${icon("close")}</button></div>` +
     `<div class="pills">${mailAge(it)}${it.next ? `<span class="mailage next">${t(typeKey(it.next.type))} ${esc(relDay(it.next.date))}${it.next.time ? ", " + it.next.time : ""}</span>` : ""}` +
     (link ? `<button id="aCheck" class="${checkClass(it.check)}" title="${esc(checkTitle(it.check))}">${checkLabel(it.check)}</button>` : "") + `</div>` + phaseSteps(it.phase) +
     `<div class="abar"><button id="aLetter">${icon("letters")}${t("p_open_letter")}</button>` +
@@ -286,15 +301,18 @@ function renderDossier() {
     sec("preparation", t("p_prep"), `<button id="aPrep" ${prepRunning.has(dossier.path) ? "disabled" : ""}>${icon("spark")}${prepRunning.has(dossier.path) ? t("p_prep_running") : t("p_prep_ai")}</button>`) +
     sec("notes", t("p_notes"));
 
-  const A = $("#dossier");
+  if (typed) for (const k in typed) $("#aForm")[k].value = typed[k];
+  const now = atSel && A.querySelector(atSel);
+  if (now) { now.focus({preventScroll: true}); if (pos[0] != null) now.setSelectionRange(pos[0], pos[1]); now.scrollTop = pos[2]; }
   A.querySelector(".x").onclick = closeDossier;
   for (const b of A.querySelectorAll("#aPhase button")) b.onclick = () => setPhase(dossier.path, b.dataset.ph);
   $("#aLetter").onclick = () => { const p = dossier.path; setView("letters"); open(p).catch(() => {}); };
   $("#aFollow").onclick = () => startFollowUp(dossier.path);
   $("#aArchive").onclick = async () => {
-    const path = dossier.path;
+    const {path, edit} = dossier;
+    for (const k of Object.keys(edit)) if (edit[k].text !== edit[k].base && !await saveDraft(k)) return;
     try { await postJson("/api/letter", {path, status: "archived"}); } catch (e) { msg(t("error") + e.message, true); return; }
-    msg(`${it.company}: ${t("st_archiv")}`); closeDossier(); await loadPipe(); refresh().catch(() => {});
+    msg(`${it.company}: ${t("st_archived")}`); closeDossier(); await loadPipe(); refresh().catch(() => {});
   };
   $("#aIcs").onclick = () => icsDownload(dossier.path);
   if ($("#aCheck")) $("#aCheck").onclick = () => { $("#aCheck").disabled = true; $("#aCheck").textContent = t("pc_running"); checkPosting(dossier.path); };
@@ -304,7 +322,7 @@ function renderDossier() {
     if (!fd.title.trim() && !fd.text.trim()) { msg(t("p_need_text"), true); return; }
     dossier.d.events.unshift({date: fd.date, time: fd.time, type: fd.type, title: fd.title.trim(), text: fd.text.trim()});
     sortEvents(dossier.d.events);
-    if (await saveDossier(true)) { msg(t("p_added")); renderDossier(); }
+    if (await saveDossier(true)) { msg(t("p_added")); e.target.reset(); renderDossier(); }
   };
   A.querySelector("#qEml input[type=file]").onchange = e => { const f = e.target.files[0]; if (f) importEml(f); e.target.value = ""; };
   $("#aSource").onchange = () => setSource(segVal($("#aSource")));
@@ -318,12 +336,14 @@ function renderDossier() {
   };
   for (const s of A.querySelectorAll(".asec[data-key]")) {
     const key = s.dataset.key;
-    s.querySelector(".edit").onclick = async () => {
-      if (dossier.edit[key]) { dossier.d[key] = s.querySelector("textarea").value; await saveDossier(true); }
-      dossier.edit[key] = !dossier.edit[key]; renderDossier();
-      if (dossier.edit[key]) A.querySelector(`.asec[data-key=${key}] textarea`).focus();
+    s.querySelector(".edit").onclick = async e => {
+      const b = e.currentTarget, {edit} = dossier;
+      if (edit[key]) { b.disabled = true; const ok = await saveDraft(key); b.disabled = false; if (ok) renderDossier(); return; }
+      edit[key] = {text: dossier.d[key] || "", base: dossier.d[key] || ""}; renderDossier();
+      A.querySelector(`.asec[data-key=${key}] textarea`).focus();
     };
     const ta = s.querySelector("textarea");
+    if (ta) ta.oninput = () => { dossier.edit[key].text = ta.value; };
     if (ta) ta.onkeydown = e => { if (e.key === "Escape" || ((e.ctrlKey || e.metaKey) && e.key === "s")) { e.preventDefault(); s.querySelector(".edit").click(); } };
   }
   for (const s of A.querySelectorAll(".asec[data-fold]")) {  // a click on the heading folds the section (remembered for all dossiers)
@@ -415,10 +435,7 @@ async function importEml(file) {
 }
 
 async function startPrep(path) {
-  if (dossier?.path === path && dossier.edit.preparation) {
-    dossier.d.preparation = $("#dossier .asec[data-key=preparation] textarea").value; dossier.edit.preparation = false;
-    if (!await saveDossier(true)) return;
-  }
+  if (dossier?.path === path && dossier.edit.preparation && !await saveDraft("preparation")) return;
   try { await postJson("/api/prepare", {path}); } catch (e) { msg(t("error") + e.message, true); return; }
   prepRunning.add(path); if (dossier?.path === path) renderDossier();
   const done = runningToast(t("p_prep_started"), "prepare", path);
@@ -551,7 +568,7 @@ for (const b of $$("#pseg button")) b.onclick = () => { pview = b.dataset.pv; re
 $("#pIcsAll").onclick = () => icsDownload("", true);
 // a calendar app on this computer can subscribe to the board's calendar and stays up to date while the board runs
 $("#pSub").onclick = () => { const url = location.origin + "/calendar.ics"; navigator.clipboard.writeText(url).then(() => msg(t("p_subscribe_done").replace("{url}", url)), () => msg(url)); };
-$("#pReload").onclick = () => loadPipe().then(() => msg(t("list_reloaded")));
+$("#pReload").onclick = () => fail(loadPipe().then(() => msg(t("list_reloaded"))));
 $("#pempty button").onclick = () => setView("letters");
 // drop an .eml anywhere on the dossier
 $("#dossier").ondragover = e => { if (dossier && [...e.dataTransfer.items].some(i => i.kind === "file")) { e.preventDefault(); $("#dossier").classList.add("over"); } };

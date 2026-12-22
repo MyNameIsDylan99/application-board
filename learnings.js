@@ -17,13 +17,10 @@ async function letterHistory() {
   const d = await api("/api/rounds?path=" + encodeURIComponent(cur.path)).catch(e => (msg(t("error") + e.message, true), null));
   if (!d) return;
   const rounds = d.rounds.slice().reverse();
-  $("#fbhist .sheet").innerHTML = `<div class="shead"><h2>${t("lr_hist")}: ${esc(cur.company)}</h2><button class="close">${t("toast_close")}</button></div>` +
+  $("#fbhist .sheet").innerHTML = `<div class="shead"><h2 id="fbhistT">${t("lr_hist")}: ${esc(cur.company)}</h2><button class="close">${t("toast_close")}</button></div>` +
     (rounds.length ? rounds.map(r => roundHtml(r)).join("") : `<p class="muted">${t("lr_none_letter")}</p>`);
   $("#fbhist").classList.add("on");
-  $("#fbhist .close").onclick = () => $("#fbhist").classList.remove("on");
 }
-$("#fbhist").onclick = e => { if (e.target === $("#fbhist")) $("#fbhist").classList.remove("on"); };
-document.addEventListener("keydown", e => { if (e.key === "Escape" && $("#fbhist").classList.contains("on")) { e.preventDefault(); $("#fbhist").classList.remove("on"); } }, true);
 $("#bFbHist").onclick = letterHistory;
 
 // Knowledge -> Learnings: all rounds, summary, edit the suggestions and write them to the memory

@@ -115,7 +115,7 @@ $("#bPrFormUndo").onclick = () => loadProfile();
 $("#prForm").onsubmit = async e => {
   e.preventDefault();
   getTags($("#prChars"));  // a typed, not yet added value counts
-  try { await postJson("/api/profile", formBody()); msg(t("saved")); prMtime = ""; await loadProfile(); S = await api("/api/settings"); rules(); }
+  try { await postJson("/api/profile", formBody()); msg(t("saved")); if (!prDirty) prMtime = ""; await loadProfile(); S = await api("/api/settings"); rules(); }
   catch (err) { msg(t("error") + err.message, true); }
 };
 
@@ -187,10 +187,9 @@ async function loadDocuments() {
 async function docText(rel) {
   const d = await api("/api/document/text?path=" + encodeURIComponent(rel)).catch(e => (msg(t("error") + e.message, true), null));
   if (!d) return;
-  $("#fbhist .sheet").innerHTML = `<div class="shead"><h2>${esc(rel.split("/").pop())}</h2><button class="close">${t("toast_close")}</button></div>` +
+  $("#fbhist .sheet").innerHTML = `<div class="shead"><h2 id="fbhistT">${esc(rel.split("/").pop())}</h2><button class="close">${t("toast_close")}</button></div>` +
     `<p class="hint">${t("pr_text_hint")}</p><pre class="doctext">${esc(d.text) || `<i>${t("pr_no_text")}</i>`}</pre>`;
   $("#fbhist").classList.add("on");
-  $("#fbhist .close").onclick = () => $("#fbhist").classList.remove("on");
 }
 
 // ---------- Profile text: profil.md, stil.md, suchprofil.md, bewertung.md, lebenslauf.md ----------
@@ -207,10 +206,12 @@ function translateProfile() {  // the texts set from here, after a change of lan
   if (view === "profile") profileSection($("#prnav button.on").dataset.psec);
 }
 const suggestLabel = s => { $("#bPrSuggest span").textContent = s; };
-async function loadFile(key) {
-  if (prDirty && !(await saveFile())) return false;
+async function loadFile(key, force) {  // force: drop the unsaved text
+  if (!force && prDirty && !(await saveFile())) return false;
   const d = await api("/api/profile/file?key=" + key).catch(e => (msg(t("error") + e.message, true), null));
   if (!d) return false;
+  if (!force && prDirty) return loadFile(key);  // typed on while loading: save that first
+  clearConflict();
   prFile = key; prMtime = d.mtime;
   prEd.__loading = true; prEd.setValue(d.content); prEd.clearHistory(); prEd.__loading = false;
   prDirty = false; $("#prDirty").hidden = true; showFileInfo();
@@ -222,11 +223,13 @@ async function loadFile(key) {
   nudgeSoon();
   return true;
 }
-async function saveFile() {
+let prSaving = Promise.resolve();
+function saveFile() { return prSaving = prSaving.then(saveFileNow); }  // one after the other: each needs the mtime of the one before
+async function saveFileNow() {
   try {
-    const r = await postJson("/api/profile/file", {key: prFile, content: prEd.getValue(), mtime: prMtime});
-    prMtime = r.mtime; prDirty = false; $("#prDirty").hidden = true; if (prFiles[prFile]) prFiles[prFile].exists = true; showFileInfo(); msg(t("saved")); return true;
-  } catch (e) { msg(e.status === 409 ? t("conflict") : t("error") + e.message, true); return false; }
+    const content = prEd.getValue(), r = await postJson("/api/profile/file", {key: prFile, content, mtime: prMtime});
+    prMtime = r.mtime; prDirty = prEd.getValue() !== content; $("#prDirty").hidden = !prDirty; clearConflict(); if (prFiles[prFile]) prFiles[prFile].exists = true; showFileInfo(); msg(t("saved")); return true;
+  } catch (e) { e.status === 409 ? conflictToast(() => loadFile(prFile, true)) : msg(t("error") + e.message, true); return false; }
 }
 $("#prFileSeg").addEventListener("change", async () => { const k = segVal($("#prFileSeg")); if (k !== prFile && !(await loadFile(k))) setSeg($("#prFileSeg"), prFile); });
 $("#bPrSave").onclick = saveFile;
@@ -482,7 +485,7 @@ async function applyAction(a) {
     if (cur.content !== a.old) throw new Error(t("gd_stale"));  // changed since the proposal: the diff would lie
     await postJson("/api/profile/file", {key: a.key, content: a.content, mtime: cur.mtime});
     if (prFile === a.key) { prMtime = ""; await loadFile(a.key); }
-  } else if (a.type === "search") { jcfg = await postJson("/api/search/config", a.values); renderConfig(); }
+  } else if (a.type === "search") { if (!jcfg) await loadConfig(); setConfig(await postJson("/api/search/config", a.values)); }
   else if (a.type === "template") {
     const r = await postJson("/api/templates/generate", {kind: "cover_letter", layout: a.layout});
     if (!r.check.ok) throw new Error(t("gd_tpl_fail"));
