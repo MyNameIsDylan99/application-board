@@ -110,7 +110,7 @@ For Claude Desktop: `{"mcpServers": {"application-board": {"command": "python3",
 
 ## Support
 
-Application Board is free and stays free. If it helped you with your job search and you'd like to say thanks, you can [buy me a coffee](https://buymeacoffee.com/virtualgroundplay).
+Application Board is free and stays free. If you enjoy using it, consider giving it a [star on GitHub](https://github.com/MyNameIsDylan99/application-board); it helps others find it. If it helped you with your job search and you'd like to say thanks, you can [buy me a coffee](https://buymeacoffee.com/virtualgroundplay).
 
 ## License
 
